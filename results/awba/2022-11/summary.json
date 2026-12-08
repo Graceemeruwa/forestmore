@@ -1,0 +1,16 @@
+{
+  "flight": "2022-11",
+  "source": "ortho.tif",
+  "crs": "EPSG:32631",
+  "source_resolution_m": 0.029,
+  "working_resolution_m": 0.1,
+  "mapped_area_ha": 32.9024,
+  "green_cover_ha": 15.8645,
+  "green_cover_pct": 48.2,
+  "exg_mean": 0.0796,
+  "exg_p10": -0.015,
+  "exg_p50": 0.045,
+  "exg_p90": 0.22,
+  "green_threshold_exg": 0.05,
+  "note": "Green cover = any green vegetation (trees, shrubs, grass). RGB greenness, not NDVI."
+}
