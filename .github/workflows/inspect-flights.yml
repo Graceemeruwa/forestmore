@@ -1,0 +1,73 @@
+name: inspect flights
+
+# Downloads each orthomosaic from the public Drive folder and saves small
+# inspection files: gdalinfo text, a whole-site preview and a full-resolution clip.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/inspect-flights.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 2022-02
+            id: 1UYgA-kgsBJuUp7XdOofptJAgV0CjAZDM
+          - name: 2022-05
+            id: 14hbovj265JjFozKmMwpLkF_-pjAcsCgY
+          - name: 2022-08
+            id: 11rcyDYIKctG4SormDgImk8EV-YZuLBvj
+          - name: 2022-11
+            id: 1v2I-fmBeI8l_6jf1eKYPnUMjRduYtNEV
+    steps:
+      - name: free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdal-bin python3-gdal > /dev/null
+      - run: pip install gdown
+      - name: download
+        run: |
+          gdown --id ${{ matrix.id }} -O ortho.tif
+          ls -la ortho.tif
+      - name: inspect
+        run: |
+          mkdir -p out
+          N=${{ matrix.name }}
+          ls -la ortho.tif > out/info_$N.txt
+          gdalinfo -stats ortho.tif >> out/info_$N.txt 2>&1 || gdalinfo ortho.tif >> out/info_$N.txt
+          gdal_translate -of PNG -b 1 -b 2 -b 3 -outsize 1600 0 -scale ortho.tif out/preview_$N.png
+          W=$(gdalinfo -json ortho.tif | python3 -c "import json,sys;print(json.load(sys.stdin)['size'][0])")
+          H=$(gdalinfo -json ortho.tif | python3 -c "import json,sys;print(json.load(sys.stdin)['size'][1])")
+          gdal_translate -of JPEG -co QUALITY=85 -b 1 -b 2 -b 3 -srcwin $((W/2-750)) $((H/2-750)) 1500 1500 ortho.tif out/clip_center_$N.jpg
+          gdal_translate -co COMPRESS=JPEG -co TILED=YES -b 1 -b 2 -b 3 -outsize 10% 10% ortho.tif out/overview10_$N.tif
+          rm -f out/*.aux.xml
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inspect-${{ matrix.name }}
+          path: out/
+
+  save:
+    needs: inspect
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - run: |
+          mkdir -p inspection
+          find dl -type f -exec cp {} inspection/ \;
+          ls -la inspection
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f inspection
+          git commit -m "Flight inspection outputs" || echo "no change"
+          git push
