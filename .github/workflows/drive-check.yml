@@ -1,0 +1,49 @@
+name: list drive folder
+
+# Lists the public Drive flight folder (no credentials needed while it is shared
+# "anyone with the link") and saves the listing to manifests/drive_listing.txt.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/drive-check.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install gdown requests
+      - name: list folder
+        run: |
+          mkdir -p manifests
+          python - <<'EOF' > manifests/drive_listing.txt 2>&1 || true
+          import gdown, requests
+          FOLDER = "1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-"
+          files = gdown.download_folder(id=FOLDER, skip_download=True, quiet=True, remaining_ok=True)
+          print(f"{len(files)} files")
+          for f in files:
+              size = "?"
+              try:
+                  r = requests.get(f"https://drive.google.com/uc?export=download&id={f.id}",
+                                   stream=True, timeout=30, allow_redirects=True)
+                  size = r.headers.get("Content-Length", "?")
+                  r.close()
+              except Exception as e:
+                  size = f"err {e.__class__.__name__}"
+              print(f"{f.path}\t{f.id}\t{size}")
+          EOF
+          cat manifests/drive_listing.txt
+      - name: save listing
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add manifests/drive_listing.txt
+          git commit -m "Drive folder listing" || echo "no change"
+          git push
