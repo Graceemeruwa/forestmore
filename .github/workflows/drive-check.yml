@@ -26,7 +26,7 @@ jobs:
           python - <<'EOF' > manifests/drive_listing.txt 2>&1 || true
           import gdown, requests
           FOLDER = "1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-"
-          files = gdown.download_folder(id=FOLDER, skip_download=True, quiet=True, remaining_ok=True)
+          files = gdown.download_folder(id=FOLDER, skip_download=True, quiet=True)
           print(f"{len(files)} files")
           for f in files:
               size = "?"
