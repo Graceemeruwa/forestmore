@@ -1,81 +1,98 @@
 # PlantMore - plantation monitoring made easy
 
-Plug-and-play workflow for monitoring tree planting sites from drone (UAV) imagery.
-Upload a site boundary (shapefile, KML or GeoJSON), point it at a folder of drone
-flights, and the workflow clips, aligns and analyses every flight, then keeps the
-results up to date as new flights are added.
+Drone (UAV) monitoring for tree-planting sites. Put orthomosaics in a Google Drive
+folder; GitHub processes each new flight automatically and the web app shows the
+results. Upload any site boundary in the app to get the figures for that area.
 
 First site: Awba Dam replanting area, University of Ibadan, Oyo State, Nigeria
-(2022 and 2026 RGB flights).
+(RGB flights Feb, May, Aug and Nov 2022; more flights are picked up automatically).
 
 ## What it produces
 
-| Output | Needs |
-|---|---|
-| Canopy cover and change between flights | RGB orthomosaic |
-| Tree count and crown outlines | RGB orthomosaic (better with a DSM) |
-| Greenness score (VARI / ExG) | RGB orthomosaic - relative indicator, not NDVI |
-| NDVI | Multispectral camera with near-infrared only |
-| Height growth | DSM for each flight (or raw photos to build one) |
-| Zone summary (stems/ha, cover, gaps, survival) | Zone map or zones drawn from imagery |
-| Plantable area and seedlings needed | Exclusion rules and spacing per species |
-| Trend between flights | Sentinel-2 (free, 10 m) |
+| Output | How | Notes |
+|---|---|---|
+| Green cover | Excess Green index on 10 cm imagery | Any green vegetation; water excluded |
+| Greenness score | Median Excess Green of the land | RGB camera: relative score, not NDVI |
+| Water | Grey, smooth areas agreed across flights | |
+| Tree count | DeepForest crown detector on 10 cm imagery | Reliable in dry-season flights; uncalibrated |
+| Change | Cells that became green / lost green between two flights | Compare same-season flights |
+| Plantable ground | Open ground in a dry-season flight, away from water | Roads and paths not yet separated |
+| Seedlings | 10,000 / s² per ha (square), 10,000 / (0.866 s²) (triangular), plus replacements | |
+| Zones | Regular blocks or an uploaded zone map | Per-zone table and download |
+| Satellite trend | Sentinel-2 NDVI (10 m), weekly | Microsoft Planetary Computer, no account needed |
 
-The workflow reads each flight's record (`flight.yaml`) and only runs what the data
-supports. A colour-only flight is never reported as NDVI.
-
-## How it works
+## How it runs
 
 ```
-site boundary (shp/kml/geojson)
-        |
-flight folder (Drive or local) -> new flight found -> flight.yaml checked
-        |
-prepare: reproject, clip to boundary, align to reference flight
-        |
-analyse: cover, trees, greenness, zones, plantable area, seedlings
-        |
-results/<site>/<flight_date>/  ->  web app reads results
+Google Drive folder (one subfolder per flight, e.g. "February_2026/ortho.tif")
+   |  daily: .github/workflows/process-flights.yml
+   v
+discover new flights -> download -> process (10 cm) -> detect trees -> app layers
+   |
+results/awba/<YYYY-MM>/   summary.json, footprint, display image, cover, greenness, trees.csv
+results/awba/site_boundary.geojson, flights.json
+results/awba/s2_ndvi.csv  weekly: .github/workflows/satellite.yml
+   |
+app/streamlit_app.py  (Streamlit Community Cloud)
+```
+
+Adding a flight: put the orthomosaic (GeoTIFF, RGB, projected in metres) in the Drive
+folder, inside a folder or file name that contains the month and year (for example
+`March_2027/ortho.tif` or `2027-03_awba.tif`). The next daily run processes it. To run
+at once: GitHub -> Actions -> process flights -> Run workflow.
+
+Full-resolution (10 cm) products of each run can be downloaded from that run's page for 30 days.
+
+## Run the app locally
+
+```
+pip install -r requirements.txt
+streamlit run app/streamlit_app.py
+```
+
+## Deploy the app (Streamlit Community Cloud, free)
+
+1. Go to share.streamlit.io and sign in with GitHub.
+2. Create app -> repository `Graceemeruwa/forestmore`, branch `main`, file `app/streamlit_app.py`.
+3. Deploy. The app redeploys whenever results are updated in the repo.
+
+No secrets are needed: Drive (public link) and Sentinel-2 need no credentials.
+
+## Command line
+
+```
+pip install -e ".[geo,trees,satellite,drive]"
+plantmore process ortho.tif --name 2022-11 --out results/awba --write-rgb
+plantmore trees results/awba/2022-11/rgb_work.tif --out results/awba/2022-11/trees.csv
+plantmore boundary results/awba --out results/awba/site_boundary.geojson
+plantmore s2 --boundary results/awba/site_boundary.geojson --out results/awba/s2_ndvi.csv
+```
+
+## Tests
+
+```
+pip install -e ".[geo,satellite,dev]" -r requirements.txt
+pytest -q                       # RUN_DEEPFOREST=1 also runs the real tree model on a real clip
 ```
 
 ## Layout
 
 ```
-config/            site settings (boundary, exclusion rules, spacing)
-src/plantmore/     workflow code
-  aoi.py           load and check an uploaded boundary
-  flight.py        flight record and what each flight can support
-  prep.py          reproject, clip, align
-  indices.py       RGB greenness indices
-  cover.py         canopy / no canopy map
-  trees.py         tree detection (DeepForest)
-  planner.py       plantable area and seedling numbers
-  zones.py         per-zone summary
-  sources.py       fetch flights from a local folder or Google Drive
-  pipeline.py      runs everything for one site
-app/               Streamlit web app
-tests/
+src/plantmore/   process.py (per flight), site.py (water, change, plantable, zones),
+                 trees.py, s2.py, drive.py, render.py, aoi.py, planner.py, cli.py
+app/             Streamlit app
+results/         outputs per site (written by the workflows)
+tests/           unit and end-to-end tests
 ```
 
-## Quick start
+## Known limits
 
-```
-pip install -e ".[geo]"
-plantmore run --site config/awba.yaml
-```
-
-## Status
-
-Starter version. Cover, tree detection, alignment and Drive access are scaffolded and
-will be finished once the sample imagery has been checked. Planner and greenness
-indices are working and tested.
-
-## Credentials
-
-Never commit keys. Google Drive access uses a service account key supplied at run time
-through the `PLANTMORE_GDRIVE_KEY` environment variable or a CI secret.
+- RGB camera: no NDVI from the drone; greenness is relative.
+- Tree counts are uncalibrated until compared with hand-counted plots; wet-season counts are not reliable.
+- Plantable ground does not yet exclude roads, paths, buildings or very recent planting rows.
+- No elevation models, so no tree heights or slope rules.
 
 ## Credit
 
-App design and approach adapted from ForestSight (forestsight.streamlit.app).
-Sharing terms and credit to be agreed with the ForestSight team.
+App design and approach adapted from ForestSight. Sharing terms and credit to be
+agreed with the ForestSight team.
