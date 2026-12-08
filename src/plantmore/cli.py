@@ -23,6 +23,12 @@ def main(argv=None):
     p.add_argument("--res", type=float, default=0.10, help="working resolution in metres")
     p.add_argument("--display-res", type=float, default=0.25)
     p.add_argument("--app-res", type=float, default=0.5, help="resolution of app layers in metres")
+    p.add_argument("--write-rgb", action="store_true", help="also write rgb_work.tif at the working resolution")
+
+    t = sub.add_parser("trees", help="detect tree crowns on a tiled RGB GeoTIFF (10 cm)")
+    t.add_argument("rgb")
+    t.add_argument("--out", required=True, help="output CSV")
+    t.add_argument("--min-score", type=float, default=0.1)
 
     b = sub.add_parser("boundary", help="area covered by every processed flight")
     b.add_argument("results")
@@ -36,9 +42,15 @@ def main(argv=None):
     if args.cmd == "process":
         from .process import export_app_layers, process_flight
 
-        s = process_flight(args.src, args.out, args.name, res=args.res, display_res=args.display_res)
+        s = process_flight(args.src, args.out, args.name, res=args.res, display_res=args.display_res,
+                           write_rgb=args.write_rgb)
         export_app_layers(Path(args.out) / args.name, res=args.app_res)
         print(json.dumps(s, indent=2))
+    elif args.cmd == "trees":
+        from .trees import detect_trees
+
+        t = detect_trees(args.rgb, args.out, min_score=args.min_score)
+        print(json.dumps({"crowns": len(t), "score_ge_0.3": int((t["score"] >= 0.3).sum()), "out": args.out}))
     elif args.cmd == "boundary":
         from .process import common_boundary
 

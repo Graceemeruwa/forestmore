@@ -71,6 +71,7 @@ def process_flight(
     display_res: float = 0.25,
     strip_rows: int = 1024,
     green_threshold: float = EXG_GREEN_THRESHOLD,
+    write_rgb: bool = False,
 ) -> dict:
     import rasterio
     from rasterio.enums import Resampling
@@ -103,6 +104,8 @@ def process_flight(
         }
         exg_prof = base | {"dtype": "int16", "nodata": EXG_NODATA, "predictor": 2}
         cov_prof = base | {"dtype": "uint8", "nodata": 255}
+        rgb_prof = base | {"count": 3, "dtype": "uint8", "compress": "jpeg", "jpeg_quality": 90,
+                           "photometric": "YCbCr"}
 
         hist_edges = np.linspace(-1, 2, 601)
         hist = np.zeros(len(hist_edges) - 1, dtype="int64")
@@ -111,7 +114,8 @@ def process_flight(
         valid_coarse_rows = []
 
         with rasterio.open(out / "greenness_exg.tif", "w", **exg_prof) as exg_dst, \
-             rasterio.open(out / "green_cover.tif", "w", **cov_prof) as cov_dst:
+             rasterio.open(out / "green_cover.tif", "w", **cov_prof) as cov_dst, \
+             (rasterio.open(out / "rgb_work.tif", "w", **rgb_prof) if write_rgb else _Null()) as rgb_dst:
             for row, nrows in _strips(height, strip_rows):
                 src_row = row * src.height / height
                 src_rows = nrows * src.height / height
@@ -135,6 +139,10 @@ def process_flight(
                 w = Window(0, row, width, nrows)
                 exg_dst.write(exg_i, 1, window=w)
                 cov_dst.write(cov, 1, window=w)
+                if write_rgb:
+                    rgb_out = bands.copy()
+                    rgb_out[:, ~valid] = 0
+                    rgb_dst.write(rgb_out, window=w)
 
                 v = exg[valid]
                 n_valid += v.size
@@ -172,6 +180,14 @@ def process_flight(
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary
+
+
+class _Null:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *a):
+        return False
 
 
 def _write_display(src, path: Path, display_res: float, a_idx: int | None):

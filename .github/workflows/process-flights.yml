@@ -16,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "src/plantmore/process.py"
+      - "src/plantmore/trees.py"
       - ".github/workflows/process-flights.yml"
 
 permissions:
@@ -54,7 +55,7 @@ jobs:
     needs: discover
     if: needs.discover.outputs.count != '0'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -66,19 +67,25 @@ jobs:
           python-version: "3.11"
       - name: free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
-      - run: pip install -q -e ".[geo]" gdown
+      - name: install
+        run: |
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -e ".[geo,trees]" gdown
       - name: download ${{ matrix.path }}
         run: gdown "https://drive.google.com/uc?id=${{ matrix.id }}" -O ortho.tif 2>&1 | tail -3 && ls -la ortho.tif
       - name: process
         run: |
-          plantmore process ortho.tif --name "${{ matrix.name }}" --out out --res 0.10 --display-res 0.30 --app-res 0.50
+          plantmore process ortho.tif --name "${{ matrix.name }}" --out out --res 0.10 --display-res 0.30 --app-res 0.50 --write-rgb
+          rm ortho.tif
           echo "source_path: ${{ matrix.path }}" > "out/${{ matrix.name }}/source.txt"
           du -sh out/${{ matrix.name }}/*
+      - name: detect trees (10 cm)
+        run: plantmore trees "out/${{ matrix.name }}/rgb_work.tif" --out "out/${{ matrix.name }}/trees.csv" --min-score 0.1
       - name: keep app layers
         run: |
           mkdir -p app/${{ matrix.name }}
           cd out/${{ matrix.name }}
-          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif ../../app/${{ matrix.name }}/
+          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif trees.csv ../../app/${{ matrix.name }}/
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.name }}

@@ -17,8 +17,10 @@ geo = [
   "pyproj",
   "fiona",
   "scikit-image",
+  "scipy",
+  "pandas",
 ]
-trees = ["deepforest"]
+trees = ["deepforest>=2.1"]
 drive = ["gdown>=5"]
 app = ["streamlit", "leafmap", "plotly"]
 dev = ["pytest"]
