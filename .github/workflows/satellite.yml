@@ -1,0 +1,46 @@
+name: satellite trend
+
+# Updates the Sentinel-2 NDVI series for the site (weekly, and when the code changes).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "src/plantmore/s2.py"
+      - ".github/workflows/satellite.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: satellite
+  cancel-in-progress: false
+
+env:
+  SITE: awba
+
+jobs:
+  ndvi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -e ".[geo,satellite]"
+      - name: update NDVI series
+        run: |
+          set -o pipefail
+          plantmore s2 --boundary "results/$SITE/site_boundary.geojson" --out "results/$SITE/s2_ndvi.csv" --start 2019-01-01 2>&1 | tee "results/$SITE/s2_log.txt"
+      - name: commit
+        if: always()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f "results/$SITE/s2_ndvi.csv" "results/$SITE/s2_log.txt" 2>/dev/null || git add -f "results/$SITE/s2_log.txt"
+          git commit -m "Update Sentinel-2 NDVI for $SITE" || { echo "no change"; exit 0; }
+          git pull --rebase
+          git push

@@ -1,0 +1,178 @@
+"""Sentinel-2 NDVI time series for a site (between drone flights).
+
+Source: Sentinel-2 Level-2A from Microsoft Planetary Computer (free, no account).
+Per scene: mean NDVI of clear land pixels inside the boundary. Clouds, cloud
+shadow, snow and water are removed with the scene classification layer (SCL).
+Scenes with less than `min_clear` of the site clear are skipped.
+
+Values from processing baseline 04.00 onwards (from 25 Jan 2022) carry a +1000
+offset, which is removed before computing NDVI.
+
+Output CSV columns: date, ndvi, clear_frac, n_pixels, scenes
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+from pathlib import Path
+
+import numpy as np
+
+STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
+COLLECTION = "sentinel-2-l2a"
+# SCL classes kept: 4 vegetation, 5 bare soil, 7 unclassified (often thin-cloud-free land)
+SCL_KEEP = (4, 5, 7)
+CSV_COLUMNS = ["date", "ndvi", "clear_frac", "n_pixels", "scenes"]
+
+
+def boa_offset(processing_baseline: str | None) -> int:
+    """Reflectance offset for a scene: 1000 from baseline 04.00 onwards, else 0."""
+    if not processing_baseline:
+        return 0
+    try:
+        return 1000 if float(processing_baseline) >= 4.0 else 0
+    except ValueError:
+        return 0
+
+
+def scene_stats(red, nir, scl, inside, offset: int = 0) -> dict:
+    """Mean NDVI over clear land pixels inside the site."""
+    red = red.astype("float32") - offset
+    nir = nir.astype("float32") - offset
+    clear = inside & np.isin(scl, SCL_KEEP) & (red > 0) & (nir > 0)
+    n_inside = int(inside.sum())
+    n = int(clear.sum())
+    if n == 0:
+        return {"ndvi": np.nan, "clear_frac": 0.0, "n_pixels": 0}
+    ndvi = (nir[clear] - red[clear]) / (nir[clear] + red[clear])
+    return {"ndvi": float(np.mean(ndvi)), "clear_frac": n / n_inside if n_inside else 0.0, "n_pixels": n}
+
+
+def merge_days(rows: list[dict]):
+    """One row per date (scenes from overlapping tiles on the same day are pixel-weighted)."""
+    import pandas as pd
+
+    if not rows:
+        return pd.DataFrame(columns=CSV_COLUMNS)
+    df = pd.DataFrame(rows)
+    df = df[df["n_pixels"] > 0]
+    if df.empty:
+        return pd.DataFrame(columns=CSV_COLUMNS)
+    df["w"] = df["ndvi"] * df["n_pixels"]
+    g = df.groupby("date").agg(w=("w", "sum"), n_pixels=("n_pixels", "sum"),
+                                clear_frac=("clear_frac", "max"), scenes=("ndvi", "size")).reset_index()
+    g["ndvi"] = g["w"] / g["n_pixels"]
+    g = g.drop(columns="w")
+    g["ndvi"] = g["ndvi"].round(4)
+    g["clear_frac"] = g["clear_frac"].round(3)
+    return g[CSV_COLUMNS].sort_values("date").reset_index(drop=True)
+
+
+def monthly(df):
+    """Monthly median NDVI from the daily table."""
+    import pandas as pd
+
+    if df is None or len(df) == 0:
+        return pd.DataFrame(columns=["month", "ndvi", "n_dates"])
+    d = df.copy()
+    d["month"] = pd.to_datetime(d["date"]).dt.to_period("M").dt.to_timestamp()
+    return d.groupby("month").agg(ndvi=("ndvi", "median"), n_dates=("ndvi", "size")).reset_index()
+
+
+def start_date(csv_path, default: str) -> str:
+    """Day after the last date already in the CSV, or `default`."""
+    import pandas as pd
+
+    p = Path(csv_path)
+    if not p.exists():
+        return default
+    df = pd.read_csv(p)
+    if df.empty:
+        return default
+    last = pd.to_datetime(df["date"]).max()
+    return (last + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def _read_scene(item, geom_utm, crs_site, min_clear):
+    import planetary_computer as pc
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.features import geometry_mask
+    from rasterio.warp import transform_geom
+    from rasterio.windows import from_bounds
+
+    signed = pc.sign(item)
+    a = signed.assets
+    with rasterio.open(a["B04"].href) as r4:
+        g = transform_geom(crs_site, r4.crs, geom_utm)
+        from shapely.geometry import shape
+
+        minx, miny, maxx, maxy = shape(g).bounds
+        pad = 20
+        win = from_bounds(minx - pad, miny - pad, maxx + pad, maxy + pad, r4.transform).round_offsets().round_lengths()
+        red = r4.read(1, window=win, boundless=True, fill_value=0)
+        tr = r4.window_transform(win)
+    with rasterio.open(a["B08"].href) as r8:
+        nir = r8.read(1, window=win, boundless=True, fill_value=0)
+    with rasterio.open(a["SCL"].href) as rs:
+        swin = from_bounds(*rasterio.windows.bounds(win, r4.transform), rs.transform)
+        scl = rs.read(1, window=swin, out_shape=red.shape, boundless=True, fill_value=0,
+                      resampling=Resampling.nearest)
+    inside = geometry_mask([g], out_shape=red.shape, transform=tr, invert=True, all_touched=False)
+    stats = scene_stats(red, nir, scl, inside, boa_offset(item.properties.get("s2:processing_baseline")))
+    stats["date"] = item.datetime.strftime("%Y-%m-%d")
+    stats["id"] = item.id
+    return stats if stats["clear_frac"] >= min_clear else None
+
+
+def fetch_ndvi(boundary, start: str, end: str, max_cloud: float = 70, min_clear: float = 0.6,
+               workers: int = 8, log=print):
+    """Daily NDVI rows for the site between start and end (YYYY-MM-DD)."""
+    import planetary_computer as pc
+    import pystac_client
+
+    b = boundary.to_crs(4326)
+    bbox = list(b.total_bounds)
+    site_crs = "EPSG:32631"
+    geom_utm = boundary.to_crs(site_crs).union_all().__geo_interface__
+    cat = pystac_client.Client.open(STAC_URL, modifier=pc.sign_inplace)
+    items = list(cat.search(collections=[COLLECTION], bbox=bbox, datetime=f"{start}/{end}",
+                            query={"eo:cloud_cover": {"lt": max_cloud}}).items())
+    log(f"{len(items)} scenes with cloud cover < {max_cloud}% between {start} and {end}")
+    rows, errors = [], 0
+    with cf.ThreadPoolExecutor(workers) as ex:
+        futs = {ex.submit(_read_scene, it, geom_utm, site_crs, min_clear): it.id for it in items}
+        for f in cf.as_completed(futs):
+            try:
+                r = f.result()
+                if r:
+                    rows.append(r)
+            except Exception as e:  # one bad scene should not stop the series
+                errors += 1
+                log(f"skip {futs[f]}: {type(e).__name__}: {e}")
+    log(f"{len(rows)} clear scenes kept, {errors} errors")
+    return rows
+
+
+def update_csv(boundary, csv_path, default_start="2019-01-01", end=None, log=print, **kw):
+    """Append new dates to the CSV (creates it if missing). Returns the full table."""
+    import datetime as dt
+
+    import pandas as pd
+
+    end = end or dt.date.today().isoformat()
+    start = start_date(csv_path, default_start)
+    if start > end:
+        log("already up to date")
+        return pd.read_csv(csv_path)
+    new = merge_days(fetch_ndvi(boundary, start, end, log=log, **kw))
+    p = Path(csv_path)
+    if p.exists():
+        old = pd.read_csv(p)
+        df = pd.concat([old, new]).drop_duplicates("date", keep="last").sort_values("date")
+    else:
+        df = new
+    p.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(p, index=False)
+    log(f"{len(new)} new dates, {len(df)} total -> {p}")
+    return df

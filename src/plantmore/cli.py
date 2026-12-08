@@ -34,6 +34,12 @@ def main(argv=None):
     b.add_argument("results")
     b.add_argument("--out", required=True)
 
+    s2 = sub.add_parser("s2", help="update the Sentinel-2 NDVI series for a site")
+    s2.add_argument("--boundary", required=True)
+    s2.add_argument("--out", required=True, help="CSV path")
+    s2.add_argument("--start", default="2019-01-01", help="first date when the CSV does not exist yet")
+    s2.add_argument("--end", default=None)
+
     r = sub.add_parser("run", help="process new flights for a site")
     r.add_argument("--site", required=True)
     r.add_argument("--dry-run", action="store_true")
@@ -59,6 +65,13 @@ def main(argv=None):
             raise SystemExit(f"no footprints under {args.results}")
         area = common_boundary(fps, args.out)
         print(json.dumps({"flights": len(fps), "common_area_ha": round(area, 4), "out": args.out}))
+    elif args.cmd == "s2":
+        import geopandas as gpd
+
+        from .s2 import update_csv
+
+        df = update_csv(gpd.read_file(args.boundary), args.out, default_start=args.start, end=args.end)
+        print(json.dumps({"dates": len(df), "out": args.out}))
     elif args.cmd == "run":
         from .pipeline import run_site
 

@@ -1,0 +1,136 @@
+"""Sentinel-2 NDVI: maths, offsets, merging, incremental updates and scene reading on local fake COGs."""
+
+import datetime as dt
+import json
+import types
+
+import numpy as np
+import pandas as pd
+import pytest
+
+rasterio = pytest.importorskip("rasterio")
+gpd = pytest.importorskip("geopandas")
+from rasterio.transform import from_origin  # noqa: E402
+from shapely.geometry import box  # noqa: E402
+
+from plantmore import s2  # noqa: E402
+
+
+def test_offset():
+    assert s2.boa_offset("05.00") == 1000 and s2.boa_offset("04.00") == 1000
+    assert s2.boa_offset("02.14") == 0 and s2.boa_offset(None) == 0 and s2.boa_offset("x") == 0
+
+
+def test_scene_stats_masks_clouds_water_and_outside():
+    red = np.full((4, 4), 1000, "uint16") + 1000
+    nir = np.full((4, 4), 3000, "uint16") + 1000
+    scl = np.full((4, 4), 4, "uint8")
+    scl[0, :] = 9   # cloud
+    scl[1, 0] = 6   # water
+    inside = np.ones((4, 4), bool)
+    inside[:, 3] = False
+    r = s2.scene_stats(red, nir, scl, inside, offset=1000)
+    assert r["ndvi"] == pytest.approx(0.5)
+    assert r["n_pixels"] == 12 - 3 - 1
+    assert r["clear_frac"] == pytest.approx(8 / 12)
+
+
+def test_scene_stats_without_offset_gives_wrong_ndvi_so_offset_matters():
+    red = np.full((2, 2), 2000, "uint16")
+    nir = np.full((2, 2), 4000, "uint16")
+    scl = np.full((2, 2), 4, "uint8")
+    inside = np.ones((2, 2), bool)
+    assert s2.scene_stats(red, nir, scl, inside, 1000)["ndvi"] == pytest.approx(0.5)
+    assert s2.scene_stats(red, nir, scl, inside, 0)["ndvi"] == pytest.approx(1 / 3)
+
+
+def test_scene_stats_all_cloud():
+    a = np.ones((2, 2), "uint16")
+    r = s2.scene_stats(a, a, np.full((2, 2), 9), np.ones((2, 2), bool))
+    assert r["n_pixels"] == 0 and np.isnan(r["ndvi"])
+
+
+def test_merge_days_weights_by_pixels():
+    rows = [{"date": "2022-01-05", "ndvi": 0.4, "clear_frac": 0.9, "n_pixels": 100},
+            {"date": "2022-01-05", "ndvi": 0.6, "clear_frac": 0.7, "n_pixels": 300},
+            {"date": "2022-01-10", "ndvi": 0.5, "clear_frac": 0.8, "n_pixels": 50}]
+    m = s2.merge_days(rows)
+    assert list(m.columns) == s2.CSV_COLUMNS
+    assert m.loc[0, "ndvi"] == pytest.approx(0.55) and m.loc[0, "scenes"] == 2
+    assert len(s2.merge_days([])) == 0
+
+
+def test_monthly():
+    d = pd.DataFrame({"date": ["2022-01-05", "2022-01-20", "2022-02-01"], "ndvi": [0.4, 0.6, 0.3]})
+    m = s2.monthly(d)
+    assert m["ndvi"].tolist() == [0.5, 0.3] and m["n_dates"].tolist() == [2, 1]
+
+
+def test_start_date(tmp_path):
+    p = tmp_path / "s.csv"
+    assert s2.start_date(p, "2019-01-01") == "2019-01-01"
+    pd.DataFrame({"date": ["2022-03-01", "2022-03-09"], "ndvi": [0.1, 0.2]}).to_csv(p, index=False)
+    assert s2.start_date(p, "2019-01-01") == "2022-03-10"
+
+
+def test_update_csv_appends(tmp_path, monkeypatch):
+    p = tmp_path / "s.csv"
+    calls = []
+
+    def fake_fetch(boundary, start, end, log=print, **kw):
+        calls.append((start, end))
+        return [{"date": end, "ndvi": 0.5, "clear_frac": 1.0, "n_pixels": 10}]
+
+    monkeypatch.setattr(s2, "fetch_ndvi", fake_fetch)
+    s2.update_csv(None, p, default_start="2022-01-01", end="2022-01-31", log=lambda *a: None)
+    df = s2.update_csv(None, p, end="2022-02-28", log=lambda *a: None)
+    assert calls == [("2022-01-01", "2022-01-31"), ("2022-02-01", "2022-02-28")]
+    assert df["date"].tolist() == ["2022-01-31", "2022-02-28"]
+
+
+def _cog(path, arr, transform, crs="EPSG:32631"):
+    with rasterio.open(path, "w", driver="GTiff", width=arr.shape[1], height=arr.shape[0], count=1,
+                       dtype=arr.dtype, crs=crs, transform=transform, tiled=True,
+                       blockxsize=256, blockysize=256) as d:
+        d.write(arr, 1)
+
+
+def test_read_scene_on_local_files(tmp_path, monkeypatch):
+    """Exercises windowing, 20 m SCL resampling, boundary masking and offset on fake scene files."""
+    import planetary_computer as pc
+
+    x0, y0 = 597000.0, 824000.0
+    tr10 = from_origin(x0, y0, 10, 10)
+    tr20 = from_origin(x0, y0, 20, 20)
+    red = np.full((512, 512), 2000, "uint16")
+    nir = np.full((512, 512), 4000, "uint16")
+    scl = np.full((256, 256), 4, "uint8")
+    # cloud over the west half of the site (site spans x 597800-598000)
+    scl[:, 40:45] = 9
+    _cog(tmp_path / "B04.tif", red, tr10)
+    _cog(tmp_path / "B08.tif", nir, tr10)
+    _cog(tmp_path / "SCL.tif", scl, tr20)
+    item = types.SimpleNamespace(
+        id="S2_TEST", datetime=dt.datetime(2022, 3, 1),
+        properties={"s2:processing_baseline": "05.00"},
+        assets={k: types.SimpleNamespace(href=str(tmp_path / f"{k}.tif")) for k in ("B04", "B08", "SCL")})
+    monkeypatch.setattr(pc, "sign", lambda it: it)
+    site = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
+    geom = site.union_all().__geo_interface__
+    r = s2._read_scene(item, geom, "EPSG:32631", min_clear=0.1)
+    assert r["date"] == "2022-03-01" and r["id"] == "S2_TEST"
+    assert r["ndvi"] == pytest.approx((3000 - 1000) / (3000 + 1000))
+    # site is 20 x 20 px at 10 m; SCL cols 40-44 (x 597800-597900) cover the west half
+    assert r["n_pixels"] == 200
+    assert r["clear_frac"] == pytest.approx(0.5)
+    assert s2._read_scene(item, geom, "EPSG:32631", min_clear=0.6) is None
+
+
+def test_cli_s2(tmp_path, monkeypatch, capsys):
+    from plantmore.cli import main
+
+    b = tmp_path / "b.geojson"
+    gpd.GeoDataFrame(geometry=[box(3.886, 7.438, 3.889, 7.441)], crs=4326).to_file(b, driver="GeoJSON")
+    monkeypatch.setattr(s2, "fetch_ndvi", lambda *a, **k: [{"date": "2022-01-02", "ndvi": 0.4, "clear_frac": 1, "n_pixels": 5}])
+    main(["s2", "--boundary", str(b), "--out", str(tmp_path / "s.csv"), "--start", "2022-01-01", "--end", "2022-01-31"])
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["dates"] == 1

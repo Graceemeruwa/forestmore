@@ -22,6 +22,7 @@ geo = [
 ]
 trees = ["deepforest>=2.1"]
 drive = ["gdown>=5"]
+satellite = ["pystac-client", "planetary-computer"]
 app = ["streamlit", "leafmap", "plotly"]
 dev = ["pytest"]
 
