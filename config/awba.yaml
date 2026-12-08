@@ -1,0 +1,30 @@
+# Site settings - Awba Dam replanting area, University of Ibadan
+# Values marked TODO are waiting on the project owner.
+
+site:
+  name: awba
+  boundary: data/awba/boundary.geojson   # TODO owner to supply (shp, kml or geojson)
+  zones: null                            # TODO optional block map; null = derive from imagery
+  crs: EPSG:32631                        # UTM zone 31N
+
+flights:
+  source: gdrive                         # gdrive | local
+  location: 1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-   # Drive folder id, or a local path
+  reference: 2026                        # flight all others are aligned to
+
+planting:
+  exclude:
+    water: true
+    dam_buffer_m: 30                     # TODO confirm with owner
+    roads_buffer_m: 5                    # TODO
+    buildings_buffer_m: 10               # TODO
+    existing_canopy: true
+    max_slope_deg: 25                    # only applied when a DSM exists; TODO confirm
+  replacement_allowance: 0.15            # 10-20% extra for dead seedlings
+  species:                               # TODO owner to confirm species and spacing
+    - name: example_species
+      spacing_m: 3.0
+      layout: square                     # square | triangular
+
+outputs:
+  results_dir: results

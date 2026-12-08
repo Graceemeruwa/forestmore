@@ -1,0 +1,25 @@
+name: process new flights
+
+# Checks the flight folder daily and processes any flight without results.
+# Disabled until Drive access and the analysis modules are finished.
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "17 3 * * *"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[geo,drive]"
+      - name: write Drive key from secret
+        run: echo "$GDRIVE_KEY" > "$RUNNER_TEMP/gdrive.json"
+        env:
+          GDRIVE_KEY: ${{ secrets.PLANTMORE_GDRIVE_KEY }}
+      - run: plantmore run --site config/awba.yaml
+        env:
+          PLANTMORE_GDRIVE_KEY: ${{ runner.temp }}/gdrive.json

@@ -1,0 +1,19 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# data and results stay out of git
+data/
+results/
+*.tif
+*.tiff
+*.laz
+*.las
+
+# credentials - never commit
+*.json.key
+*service-account*.json
+gdrive*.json
+.env
+.streamlit/secrets.toml
