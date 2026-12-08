@@ -68,6 +68,16 @@ def merge_days(rows: list[dict]):
     return g[CSV_COLUMNS].sort_values("date").reset_index(drop=True)
 
 
+MIN_PLAUSIBLE_NDVI = 0.05  # land below this is almost always haze or cloud the mask missed
+
+
+def clean(df):
+    """Drop scenes with implausibly low NDVI for vegetated land (missed cloud or haze)."""
+    if df is None or len(df) == 0:
+        return df
+    return df[df["ndvi"] >= MIN_PLAUSIBLE_NDVI].reset_index(drop=True)
+
+
 def monthly(df):
     """Monthly median NDVI from the daily table."""
     import pandas as pd

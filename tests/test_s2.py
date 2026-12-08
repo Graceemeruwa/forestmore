@@ -134,3 +134,9 @@ def test_cli_s2(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(s2, "fetch_ndvi", lambda *a, **k: [{"date": "2022-01-02", "ndvi": 0.4, "clear_frac": 1, "n_pixels": 5}])
     main(["s2", "--boundary", str(b), "--out", str(tmp_path / "s.csv"), "--start", "2022-01-01", "--end", "2022-01-31"])
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["dates"] == 1
+
+
+def test_clean_drops_haze():
+    d = pd.DataFrame({"date": ["2022-01-01", "2022-01-06"], "ndvi": [0.01, 0.5]})
+    assert s2.clean(d)["ndvi"].tolist() == [0.5]
+    assert s2.clean(None) is None

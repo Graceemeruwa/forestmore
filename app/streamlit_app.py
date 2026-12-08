@@ -87,7 +87,9 @@ def get_s2(site_key: str) -> pd.DataFrame | None:
     p = RESULTS / site_key / "s2_ndvi.csv"
     if not p.exists():
         return None
-    df = pd.read_csv(p)
+    from plantmore.s2 import clean
+
+    df = clean(pd.read_csv(p))
     return df if len(df) else None
 
 
@@ -135,9 +137,9 @@ def add_trees(m, trees: pd.DataFrame, show=True, limit=6000):
     fg = folium.FeatureGroup(name=f"Detected trees ({len(trees):,})", show=show)
     t = trees.nlargest(limit, "score") if len(trees) > limit else trees
     for r in t.itertuples():
-        folium.CircleMarker([r.lat, r.lon], radius=max(2, min(8, r.crown_w_m * 1.5)), weight=1,
-                            color="#ffe600", fill=True, fill_opacity=0.5,
-                            tooltip=f"score {r.score:.2f}, crown {r.crown_w_m:.1f} m").add_to(fg)
+        folium.Circle([r.lat, r.lon], radius=max(0.3, (r.crown_w_m + r.crown_h_m) / 4), weight=1.5,
+                      color="#ffe600", fill=True, fill_opacity=0.25,
+                      tooltip=f"score {r.score:.2f}, crown {r.crown_w_m:.1f} m").add_to(fg)
     fg.add_to(m)
 
 
@@ -387,7 +389,10 @@ def page_trees():
     add_boundary(m, boundary_gdf)
     show_map(m, key="trees-map", height=560)
     if len(t):
-        fig = px.histogram(t, x="crown_w_m", nbins=30, title="Crown width (m)")
+        fig = px.histogram(t, x="crown_w_m", nbins=30, title="Crown width",
+                           labels={"crown_w_m": "Crown width (m)"})
+        fig.update_traces(marker_color="#2e8b57")
+        fig.update_yaxes(title_text="Number of trees")
         fig.update_layout(height=260, margin=dict(l=10, r=10, t=30, b=10))
         st.plotly_chart(fig, use_container_width=True)
     st.download_button("Download tree list (CSV)", t.to_csv(index=False), f"trees_{site_key}_{f}.csv", "text/csv")
@@ -483,7 +488,8 @@ def page_satellite():
     c[0].metric("Clear scenes", f"{len(df):,}")
     c[1].metric("Latest", f"{df['ndvi'].iloc[-1]:.2f}", help=str(df["date"].iloc[-1]))
     c[2].metric("Period", f"{df['date'].iloc[0][:4]}-{df['date'].iloc[-1][:4]}")
-    st.caption("Mean NDVI of clear land inside the site boundary (10 m pixels; clouds, shadow and water removed). "
+    st.caption("Mean NDVI of clear land inside the site boundary (10 m pixels; clouds, shadow and water removed; "
+               f"scenes below NDVI {0.05} dropped as likely haze). "
                "Dotted lines mark drone flights. This shows the whole site's greening and drying, not individual trees.")
 
 
