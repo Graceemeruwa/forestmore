@@ -33,8 +33,10 @@ jobs:
       - run: pip install gdown
       - name: download
         run: |
-          gdown --id ${{ matrix.id }} -O ortho.tif
-          ls -la ortho.tif
+          mkdir -p out
+          set -o pipefail
+          gdown "https://drive.google.com/uc?id=${{ matrix.id }}" -O ortho.tif 2>&1 | tail -30 | tee out/download_${{ matrix.name }}.log
+          ls -la ortho.tif | tee -a out/download_${{ matrix.name }}.log
       - name: inspect
         run: |
           mkdir -p out
@@ -49,6 +51,7 @@ jobs:
           rm -f out/*.aux.xml
           ls -la out
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: inspect-${{ matrix.name }}
           path: out/
@@ -63,7 +66,7 @@ jobs:
         with:
           path: dl
       - run: |
-          mkdir -p inspection
+          mkdir -p inspection dl
           find dl -type f -exec cp {} inspection/ \;
           ls -la inspection
           git config user.name "github-actions"
