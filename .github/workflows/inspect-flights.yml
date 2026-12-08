@@ -4,9 +4,6 @@ name: inspect flights
 # inspection files: gdalinfo text, a whole-site preview and a full-resolution clip.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/inspect-flights.yml"
 
 permissions:
   contents: write
@@ -36,12 +33,12 @@ jobs:
           mkdir -p out
           set -o pipefail
           gdown "https://drive.google.com/uc?id=${{ matrix.id }}" -O ortho.tif 2>&1 | tail -30 | tee out/download_${{ matrix.name }}.log
-          ls -la ortho.tif | tee -a out/download_${{ matrix.name }}.log
+          stat -c "%n %s bytes" ortho.tif | tee -a out/download_${{ matrix.name }}.log
       - name: inspect
         run: |
           mkdir -p out
           N=${{ matrix.name }}
-          ls -la ortho.tif > out/info_$N.txt
+          stat -c "%n %s bytes" ortho.tif > out/info_$N.txt
           gdalinfo -stats ortho.tif >> out/info_$N.txt 2>&1 || gdalinfo ortho.tif >> out/info_$N.txt
           gdal_translate -of PNG -b 1 -b 2 -b 3 -outsize 1600 0 -scale ortho.tif out/preview_$N.png
           W=$(gdalinfo -json ortho.tif | python3 -c "import json,sys;print(json.load(sys.stdin)['size'][0])")
@@ -49,7 +46,7 @@ jobs:
           gdal_translate -of JPEG -co QUALITY=85 -b 1 -b 2 -b 3 -srcwin $((W/2-750)) $((H/2-750)) 1500 1500 ortho.tif out/clip_center_$N.jpg
           gdal_translate -co COMPRESS=JPEG -co TILED=YES -b 1 -b 2 -b 3 -outsize 10% 10% ortho.tif out/overview10_$N.tif
           rm -f out/*.aux.xml
-          ls -la out
+          find out -type f
       - uses: actions/upload-artifact@v4
         if: always()
         with:

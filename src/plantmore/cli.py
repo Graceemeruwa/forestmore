@@ -1,21 +1,55 @@
-"""Command line: plantmore run --site config/awba.yaml [--dry-run]"""
+"""Command line.
+
+    plantmore process <ortho.tif> --name 2022-05 --out results/awba [--res 0.1]
+    plantmore boundary results/awba --out results/awba/site_boundary.geojson
+    plantmore run --site config/awba.yaml [--dry-run]
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
-
-from .pipeline import run_site
+from pathlib import Path
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="plantmore")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("process", help="process one orthomosaic")
+    p.add_argument("src")
+    p.add_argument("--name", required=True, help="flight label, e.g. 2022-05")
+    p.add_argument("--out", required=True, help="results folder for the site")
+    p.add_argument("--res", type=float, default=0.10, help="working resolution in metres")
+    p.add_argument("--display-res", type=float, default=0.25)
+    p.add_argument("--app-res", type=float, default=0.5, help="resolution of app layers in metres")
+
+    b = sub.add_parser("boundary", help="area covered by every processed flight")
+    b.add_argument("results")
+    b.add_argument("--out", required=True)
+
     r = sub.add_parser("run", help="process new flights for a site")
-    r.add_argument("--site", required=True, help="site config yaml")
-    r.add_argument("--dry-run", action="store_true", help="show what would run")
+    r.add_argument("--site", required=True)
+    r.add_argument("--dry-run", action="store_true")
+
     args = ap.parse_args(argv)
-    if args.cmd == "run":
+    if args.cmd == "process":
+        from .process import export_app_layers, process_flight
+
+        s = process_flight(args.src, args.out, args.name, res=args.res, display_res=args.display_res)
+        export_app_layers(Path(args.out) / args.name, res=args.app_res)
+        print(json.dumps(s, indent=2))
+    elif args.cmd == "boundary":
+        from .process import common_boundary
+
+        fps = sorted(Path(args.results).glob("*/footprint.geojson"))
+        if not fps:
+            raise SystemExit(f"no footprints under {args.results}")
+        area = common_boundary(fps, args.out)
+        print(json.dumps({"flights": len(fps), "common_area_ha": round(area, 4), "out": args.out}))
+    elif args.cmd == "run":
+        from .pipeline import run_site
+
         print(json.dumps(run_site(args.site, dry_run=args.dry_run), indent=2))
 
 

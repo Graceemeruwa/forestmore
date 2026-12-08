@@ -19,7 +19,7 @@ geo = [
   "scikit-image",
 ]
 trees = ["deepforest"]
-drive = ["google-api-python-client", "google-auth"]
+drive = ["gdown>=5"]
 app = ["streamlit", "leafmap", "plotly"]
 dev = ["pytest"]
 

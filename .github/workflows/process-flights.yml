@@ -1,25 +1,127 @@
-name: process new flights
+name: process flights
 
-# Checks the flight folder daily and processes any flight without results.
-# Disabled until Drive access and the analysis modules are finished.
+# Finds orthomosaics in the Drive folder, processes any flight without results,
+# and saves the app layers to results/awba/. Runs daily and on demand.
+# Full-resolution (10 cm) products are kept as downloadable run artifacts.
 on:
   workflow_dispatch:
-  # schedule:
-  #   - cron: "17 3 * * *"
+    inputs:
+      reprocess_all:
+        description: "Reprocess flights that already have results"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "src/plantmore/process.py"
+      - ".github/workflows/process-flights.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: process-flights
+  cancel-in-progress: false
+
+env:
+  DRIVE_FOLDER: 1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-
+  SITE: awba
 
 jobs:
-  run:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q gdown pyyaml numpy && pip install -q --no-deps -e .
+      - id: plan
+        run: |
+          ALL=""
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.reprocess_all }}" = "true" ]; then ALL="--all"; fi
+          M=$(python -m plantmore.drive "$DRIVE_FOLDER" "results/$SITE" $ALL)
+          echo "$M"
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+          echo "count=$(echo "$M" | python -c 'import json,sys;print(len(json.load(sys.stdin)["include"]))')" >> "$GITHUB_OUTPUT"
+
+  process:
+    needs: discover
+    if: needs.discover.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - run: pip install -q -e ".[geo]" gdown
+      - name: download ${{ matrix.path }}
+        run: gdown "https://drive.google.com/uc?id=${{ matrix.id }}" -O ortho.tif 2>&1 | tail -3 && ls -la ortho.tif
+      - name: process
+        run: |
+          plantmore process ortho.tif --name "${{ matrix.name }}" --out out --res 0.10 --display-res 0.30 --app-res 0.50
+          echo "source_path: ${{ matrix.path }}" > "out/${{ matrix.name }}/source.txt"
+          du -sh out/${{ matrix.name }}/*
+      - name: keep app layers
+        run: |
+          mkdir -p app/${{ matrix.name }}
+          cd out/${{ matrix.name }}
+          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif ../../app/${{ matrix.name }}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.name }}
+          path: app/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-10cm-${{ matrix.name }}
+          path: out/
+          retention-days: 30
+
+  save:
+    needs: process
+    if: always() && needs.process.result != 'skipped'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[geo,drive]"
-      - name: write Drive key from secret
-        run: echo "$GDRIVE_KEY" > "$RUNNER_TEMP/gdrive.json"
-        env:
-          GDRIVE_KEY: ${{ secrets.PLANTMORE_GDRIVE_KEY }}
-      - run: plantmore run --site config/awba.yaml
-        env:
-          PLANTMORE_GDRIVE_KEY: ${{ runner.temp }}/gdrive.json
+      - run: pip install -q -e ".[geo]"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: incoming
+      - name: merge into results and rebuild site boundary
+        run: |
+          mkdir -p "results/$SITE" incoming
+          ls incoming
+          for d in incoming/*/; do [ -d "$d" ] && rm -rf "results/$SITE/$(basename "$d")" && cp -r "$d" "results/$SITE/"; done
+          plantmore boundary "results/$SITE" --out "results/$SITE/site_boundary.geojson"
+          python - <<'EOF'
+          import json, glob, os
+          site = os.environ["SITE"]
+          rows = [json.load(open(p)) for p in sorted(glob.glob(f"results/{site}/*/summary.json"))]
+          json.dump(rows, open(f"results/{site}/flights.json", "w"), indent=2)
+          print(json.dumps(rows, indent=2))
+          EOF
+      - name: commit results
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f "results/$SITE"
+          git commit -m "Update results for $SITE" || { echo "no change"; exit 0; }
+          git pull --rebase
+          git push
