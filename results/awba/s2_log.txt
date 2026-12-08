@@ -1,0 +1,6 @@
+/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/rasterio/features.py:382: NotGeoreferencedWarning: Dataset has no geotransform, gcps, or rpcs. The identity matrix will be returned.
+  _rasterize(valid_shapes, out, transform, all_touched, merge_alg)
+334 scenes with cloud cover < 70% between 2019-01-01 and 2026-12-08
+172 clear scenes kept, 0 errors
+155 new dates, 155 total -> results/awba/s2_ndvi.csv
+{"dates": 155, "out": "results/awba/s2_ndvi.csv"}
