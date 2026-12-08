@@ -97,7 +97,7 @@ def _cog(path, arr, transform, crs="EPSG:32631"):
 
 def test_read_scene_on_local_files(tmp_path, monkeypatch):
     """Exercises windowing, 20 m SCL resampling, boundary masking and offset on fake scene files."""
-    import planetary_computer as pc
+    pc = pytest.importorskip("planetary_computer")
 
     x0, y0 = 597000.0, 824000.0
     tr10 = from_origin(x0, y0, 10, 10)

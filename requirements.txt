@@ -1,0 +1,14 @@
+# Web app (Streamlit Community Cloud installs these)
+streamlit>=1.40
+streamlit-folium>=0.22
+folium>=0.17
+plotly>=5.20
+rasterio>=1.3
+geopandas>=0.14
+shapely>=2
+pyproj
+scipy
+pandas
+numpy
+pyyaml
+pillow

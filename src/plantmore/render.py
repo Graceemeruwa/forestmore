@@ -1,0 +1,100 @@
+"""Turn grid layers into image overlays for a web map (Leaflet / folium).
+
+Layers on the UTM grid are reprojected to EPSG:4326 and encoded as PNG/WebP
+data URLs with transparency, plus their [[south, west], [north, east]] bounds.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+
+import numpy as np
+
+# colours (RGBA)
+GREEN = (34, 139, 34, 210)
+OPEN = (214, 185, 140, 170)
+WATER = (30, 120, 230, 200)
+PLANTABLE = (255, 196, 0, 200)
+GAIN = (40, 170, 60, 230)
+LOSS = (220, 50, 40, 230)
+STABLE_GREEN = (150, 200, 150, 120)
+STABLE_OPEN = (230, 220, 200, 90)
+
+
+def to_4326(arr: np.ndarray, grid, resampling="nearest"):
+    """Reproject (h, w) or (b, h, w) array from the grid to EPSG:4326. Returns (array, bounds)."""
+    from rasterio.enums import Resampling
+    from rasterio.warp import calculate_default_transform, reproject, transform_bounds
+
+    a = arr if arr.ndim == 3 else arr[None]
+    h, w = a.shape[1:]
+    left, bottom, right, top = grid.bounds
+    dst_t, dw, dh = calculate_default_transform(grid.crs, "EPSG:4326", w, h, left, bottom, right, top)
+    is_float = np.issubdtype(a.dtype, np.floating)
+    fill = np.nan if is_float else 0
+    out = np.full((a.shape[0], dh, dw), fill, dtype=a.dtype)
+    for i in range(a.shape[0]):
+        reproject(a[i], out[i], src_transform=grid.transform, src_crs=grid.crs, src_nodata=fill,
+                  dst_transform=dst_t, dst_crs="EPSG:4326", dst_nodata=fill,
+                  resampling=getattr(Resampling, resampling))
+    west, north = dst_t.c, dst_t.f
+    east, south = west + dw * dst_t.a, north + dh * dst_t.e
+    bounds = [[south, west], [north, east]]
+    return (out if arr.ndim == 3 else out[0]), bounds
+
+
+def encode(rgba: np.ndarray, fmt: str = "PNG", quality: int = 80, max_px: int = 2400) -> str:
+    from PIL import Image
+
+    im = Image.fromarray(rgba, "RGBA")
+    if max(im.size) > max_px:
+        s = max_px / max(im.size)
+        im = im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.LANCZOS)
+    buf = io.BytesIO()
+    if fmt.upper() == "WEBP":
+        im.save(buf, "WEBP", quality=quality, method=4)
+        mime = "image/webp"
+    else:
+        im.save(buf, "PNG", optimize=True)
+        mime = "image/png"
+    return f"data:{mime};base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def mask_overlay(mask: np.ndarray, grid, colour) -> tuple[str, list]:
+    m, bounds = to_4326(mask.astype("uint8"), grid)
+    rgba = np.zeros(m.shape + (4,), "uint8")
+    rgba[m == 1] = colour
+    return encode(rgba), bounds
+
+
+def classes_overlay(classes: np.ndarray, grid, colours: dict) -> tuple[str, list]:
+    """classes: uint8 codes; colours: code -> RGBA. Codes not in colours are transparent."""
+    c, bounds = to_4326(classes.astype("uint8"), grid)
+    rgba = np.zeros(c.shape + (4,), "uint8")
+    for code, col in colours.items():
+        rgba[c == code] = col
+    return encode(rgba), bounds
+
+
+def cover_overlay(cover_pct: np.ndarray, grid) -> tuple[str, list]:
+    """Green cover % (0-100, NaN no data) as brown-to-green shading."""
+    c, bounds = to_4326(cover_pct.astype("float32"), grid)
+    rgba = np.zeros(c.shape + (4,), "uint8")
+    ok = np.isfinite(c)
+    f = np.clip(c[ok] / 100.0, 0, 1)[:, None]
+    lo = np.array(OPEN[:3], float)
+    hi = np.array(GREEN[:3], float)
+    rgba[ok, :3] = (lo + (hi - lo) * f).astype("uint8")
+    rgba[ok, 3] = 190
+    return encode(rgba), bounds
+
+
+def rgb_overlay(rgb: np.ndarray, grid) -> tuple[str, list]:
+    """RGB float array (3, h, w) with NaN outside the image."""
+    r, bounds = to_4326(rgb.astype("float32"), grid, resampling="bilinear")
+    ok = np.isfinite(r).all(axis=0)
+    rgba = np.zeros(r.shape[1:] + (4,), "uint8")
+    rgba[..., :3] = np.clip(np.nan_to_num(r), 0, 255).astype("uint8").transpose(1, 2, 0)
+    rgba[ok, 3] = 255
+    return encode(rgba, "WEBP", quality=82), bounds
