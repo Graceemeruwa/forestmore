@@ -1,0 +1,133 @@
+-rw------- 1 runner runner 4349701110 Jun 13  2023 ortho.tif
+Driver: GTiff/GeoTIFF
+Files: ortho.tif
+Size is 42443, 40223
+Coordinate System is:
+BOUNDCRS[
+    SOURCECRS[
+        PROJCRS["WGS 84 / UTM zone 31N",
+            BASEGEOGCRS["WGS 84",
+                DATUM["World Geodetic System 1984",
+                    ELLIPSOID["WGS 84",6378137,298.257223563,
+                        LENGTHUNIT["metre",1]]],
+                PRIMEM["Greenwich",0,
+                    ANGLEUNIT["degree",0.0174532925199433]],
+                ID["EPSG",4326]],
+            CONVERSION["UTM zone 31N",
+                METHOD["Transverse Mercator",
+                    ID["EPSG",9807]],
+                PARAMETER["Latitude of natural origin",0,
+                    ANGLEUNIT["degree",0.0174532925199433],
+                    ID["EPSG",8801]],
+                PARAMETER["Longitude of natural origin",3,
+                    ANGLEUNIT["degree",0.0174532925199433],
+                    ID["EPSG",8802]],
+                PARAMETER["Scale factor at natural origin",0.9996,
+                    SCALEUNIT["unity",1],
+                    ID["EPSG",8805]],
+                PARAMETER["False easting",500000,
+                    LENGTHUNIT["metre",1],
+                    ID["EPSG",8806]],
+                PARAMETER["False northing",0,
+                    LENGTHUNIT["metre",1],
+                    ID["EPSG",8807]]],
+            CS[Cartesian,2],
+                AXIS["easting",east,
+                    ORDER[1],
+                    LENGTHUNIT["metre",1]],
+                AXIS["northing",north,
+                    ORDER[2],
+                    LENGTHUNIT["metre",1]],
+            ID["EPSG",32631]]],
+    TARGETCRS[
+        GEOGCRS["WGS 84",
+            DATUM["World Geodetic System 1984",
+                ELLIPSOID["WGS 84",6378137,298.257223563,
+                    LENGTHUNIT["metre",1]]],
+            PRIMEM["Greenwich",0,
+                ANGLEUNIT["degree",0.0174532925199433]],
+            CS[ellipsoidal,2],
+                AXIS["latitude",north,
+                    ORDER[1],
+                    ANGLEUNIT["degree",0.0174532925199433]],
+                AXIS["longitude",east,
+                    ORDER[2],
+                    ANGLEUNIT["degree",0.0174532925199433]],
+            ID["EPSG",4326]]],
+    ABRIDGEDTRANSFORMATION["Transformation from WGS 84 to WGS84",
+        METHOD["Position Vector transformation (geog2D domain)",
+            ID["EPSG",9606]],
+        PARAMETER["X-axis translation",0,
+            ID["EPSG",8605]],
+        PARAMETER["Y-axis translation",0,
+            ID["EPSG",8606]],
+        PARAMETER["Z-axis translation",0,
+            ID["EPSG",8607]],
+        PARAMETER["X-axis rotation",0,
+            ID["EPSG",8608]],
+        PARAMETER["Y-axis rotation",0,
+            ID["EPSG",8609]],
+        PARAMETER["Z-axis rotation",0,
+            ID["EPSG",8610]],
+        PARAMETER["Scale difference",1,
+            ID["EPSG",8611]]]]
+Data axis to CRS axis mapping: 1,2
+Origin = (597777.505370724946260,823021.877594724996015)
+Pixel Size = (0.022568000000000,-0.022568000000001)
+Metadata:
+  AREA_OR_POINT=Area
+Image Structure Metadata:
+  COMPRESSION=LZW
+  INTERLEAVE=PIXEL
+Corner Coordinates:
+Upper Left  (  597777.505,  823021.878) (  3d53' 9.92"E,  7d26'41.39"N)
+Lower Left  (  597777.505,  822114.125) (  3d53' 9.86"E,  7d26'11.84"N)
+Upper Right (  598735.359,  823021.878) (  3d53'41.16"E,  7d26'41.33"N)
+Lower Right (  598735.359,  822114.125) (  3d53'41.10"E,  7d26'11.77"N)
+Center      (  598256.432,  822568.001) (  3d53'25.51"E,  7d26'26.58"N)
+Band 1 Block=256x256 Type=Byte, ColorInterp=Red
+  Minimum=0.000, Maximum=255.000, Mean=144.956, StdDev=44.746
+  Overviews: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Mask Flags: PER_DATASET ALPHA 
+  Overviews of mask band: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Unit Type: metre
+  Metadata:
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=144.95641019747
+    STATISTICS_STDDEV=44.746061816406
+    STATISTICS_VALID_PERCENT=56.03
+Band 2 Block=256x256 Type=Byte, ColorInterp=Green
+  Minimum=0.000, Maximum=255.000, Mean=145.727, StdDev=39.821
+  Overviews: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Mask Flags: PER_DATASET ALPHA 
+  Overviews of mask band: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Unit Type: metre
+  Metadata:
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=145.72714105655
+    STATISTICS_STDDEV=39.821212331707
+    STATISTICS_VALID_PERCENT=56.03
+Band 3 Block=256x256 Type=Byte, ColorInterp=Blue
+  Minimum=0.000, Maximum=255.000, Mean=124.164, StdDev=36.489
+  Overviews: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Mask Flags: PER_DATASET ALPHA 
+  Overviews of mask band: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Unit Type: metre
+  Metadata:
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=124.16361130286
+    STATISTICS_STDDEV=36.489478253068
+    STATISTICS_VALID_PERCENT=56.03
+Band 4 Block=256x256 Type=Byte, ColorInterp=Alpha
+  Minimum=0.000, Maximum=255.000, Mean=142.886, StdDev=126.568
+  Overviews: 21222x20112, 10611x10056, 5306x5028, 2653x2514, 1327x1257, 664x629, 332x315, 166x158
+  Unit Type: metre
+  Metadata:
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=142.88600309512
+    STATISTICS_STDDEV=126.56824605231
+    STATISTICS_VALID_PERCENT=100

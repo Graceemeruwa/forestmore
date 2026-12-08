@@ -1,0 +1,93 @@
+-rw------- 1 runner runner 3027857873 Jun 26  2023 ortho.tif
+Driver: GTiff/GeoTIFF
+Files: ortho.tif
+Size is 28379, 26503
+Coordinate System is:
+PROJCRS["WGS 84 / UTM zone 31N",
+    BASEGEOGCRS["WGS 84",
+        DATUM["World Geodetic System 1984",
+            ELLIPSOID["WGS 84",6378137,298.257223563,
+                LENGTHUNIT["metre",1]]],
+        PRIMEM["Greenwich",0,
+            ANGLEUNIT["degree",0.0174532925199433]],
+        ID["EPSG",4326]],
+    CONVERSION["UTM zone 31N",
+        METHOD["Transverse Mercator",
+            ID["EPSG",9807]],
+        PARAMETER["Latitude of natural origin",0,
+            ANGLEUNIT["degree",0.0174532925199433],
+            ID["EPSG",8801]],
+        PARAMETER["Longitude of natural origin",3,
+            ANGLEUNIT["degree",0.0174532925199433],
+            ID["EPSG",8802]],
+        PARAMETER["Scale factor at natural origin",0.9996,
+            SCALEUNIT["unity",1],
+            ID["EPSG",8805]],
+        PARAMETER["False easting",500000,
+            LENGTHUNIT["metre",1],
+            ID["EPSG",8806]],
+        PARAMETER["False northing",0,
+            LENGTHUNIT["metre",1],
+            ID["EPSG",8807]]],
+    CS[Cartesian,2],
+        AXIS["easting",east,
+            ORDER[1],
+            LENGTHUNIT["metre",1]],
+        AXIS["northing",north,
+            ORDER[2],
+            LENGTHUNIT["metre",1]],
+    ID["EPSG",32631]]
+Data axis to CRS axis mapping: 1,2
+Origin = (597822.127199999988079,822982.136299999896437)
+Pixel Size = (0.029932922231229,-0.029932943440364)
+Metadata:
+  DataType=Generic
+  AREA_OR_POINT=Area
+Image Structure Metadata:
+  INTERLEAVE=PIXEL
+Corner Coordinates:
+Upper Left  (  597822.127,  822982.136) (  3d53'11.37"E,  7d26'40.10"N)
+Lower Left  (  597822.127,  822188.823) (  3d53'11.32"E,  7d26'14.27"N)
+Upper Right (  598671.594,  822982.136) (  3d53'39.08"E,  7d26'40.04"N)
+Lower Right (  598671.594,  822188.823) (  3d53'39.03"E,  7d26'14.21"N)
+Center      (  598246.860,  822585.480) (  3d53'25.20"E,  7d26'27.15"N)
+Band 1 Block=128x128 Type=Byte, ColorInterp=Red
+  Minimum=0.000, Maximum=255.000, Mean=49.495, StdDev=57.007
+  Unit Type: metre
+  Metadata:
+    RepresentationType=ATHEMATIC
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=49.495150682582
+    STATISTICS_STDDEV=57.006932328273
+    STATISTICS_VALID_PERCENT=100
+Band 2 Block=128x128 Type=Byte, ColorInterp=Green
+  Minimum=0.000, Maximum=255.000, Mean=64.999, StdDev=72.361
+  Unit Type: metre
+  Metadata:
+    RepresentationType=ATHEMATIC
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=64.999116701629
+    STATISTICS_STDDEV=72.360646989255
+    STATISTICS_VALID_PERCENT=100
+Band 3 Block=128x128 Type=Byte, ColorInterp=Blue
+  Minimum=0.000, Maximum=255.000, Mean=42.051, StdDev=48.918
+  Unit Type: metre
+  Metadata:
+    RepresentationType=ATHEMATIC
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=42.050732352317
+    STATISTICS_STDDEV=48.918013124375
+    STATISTICS_VALID_PERCENT=100
+Band 4 Block=128x128 Type=Byte, ColorInterp=Undefined
+  Minimum=0.000, Maximum=255.000, Mean=124.443, StdDev=127.463
+  Unit Type: metre
+  Metadata:
+    RepresentationType=ATHEMATIC
+    STATISTICS_MINIMUM=0
+    STATISTICS_MAXIMUM=255
+    STATISTICS_MEAN=124.44328600268
+    STATISTICS_STDDEV=127.4633535552
+    STATISTICS_VALID_PERCENT=100
