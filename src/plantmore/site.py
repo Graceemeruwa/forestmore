@@ -68,24 +68,27 @@ def rasterize_boundary(boundary, grid: Grid) -> np.ndarray:
 
 
 def read_on_grid(path, grid: Grid, bands=1, resampling="average", nodata=None) -> np.ndarray:
-    """Read raster band(s) reprojected onto the grid as float with NaN for no data."""
+    """Read raster band(s) reprojected onto the grid as float with NaN for no data.
+
+    Reads through a warped view at the grid's size, so large source rasters are
+    never held in memory at full resolution.
+    """
     import rasterio
     from rasterio.enums import Resampling
-    from rasterio.warp import reproject
+    from rasterio.vrt import WarpedVRT
 
     rs = getattr(Resampling, resampling)
+    idx = [bands] if isinstance(bands, int) else list(bands)
+    h, w = grid.shape
     with rasterio.open(path) as src:
-        idx = [bands] if isinstance(bands, int) else list(bands)
+        opts = {"crs": grid.crs, "transform": grid.transform, "width": w, "height": h, "resampling": rs}
         nd = src.nodata if nodata is None else nodata
-        out = np.full((len(idx),) + grid.shape, np.nan, dtype="float32")
-        for k, i in enumerate(idx):
-            data = src.read(i).astype("float32")
-            valid = src.read_masks(i) > 0
-            if nd is not None:
-                valid &= data != nd
-            data[~valid] = np.nan
-            reproject(data, out[k], src_transform=src.transform, src_crs=src.crs, src_nodata=np.nan,
-                      dst_transform=grid.transform, dst_crs=grid.crs, dst_nodata=np.nan, resampling=rs)
+        if nd is not None:
+            opts["src_nodata"] = nd
+            opts["nodata"] = nd
+        with WarpedVRT(src, **opts) as vrt:
+            data = vrt.read(idx, masked=True)
+    out = data.astype("float32").filled(np.nan)
     return out[0] if isinstance(bands, int) else out
 
 

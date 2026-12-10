@@ -6,9 +6,12 @@ Reads the results the workflow writes to results/<site>/.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+os.environ.setdefault("GDAL_CACHEMAX", "64")  # MB; keeps raster reads from holding memory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -52,6 +55,19 @@ div[data-testid="stMetricLabel"] p {font-size: 0.85rem; color: #35563a;}
 
 # ------------------------------------------------------------------ helpers
 
+def release_memory():
+    """Hand freed memory back to the system after heavy raster steps (Linux hosts)."""
+    import gc
+
+    gc.collect()
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def label(flight: str) -> str:
     y, m = flight.split("-")
     return f"{MONTHS[int(m) - 1]} {y} ({S.season(flight)} season)"
@@ -66,14 +82,36 @@ def get_site(site_key: str, boundary_bytes: bytes | None, boundary_name: str | N
             p = Path(td) / boundary_name
             p.write_bytes(boundary_bytes)
             boundary = load_boundary(p)
-    return S.load_site(rdir, boundary=boundary)
+    site = S.load_site(rdir, boundary=boundary)
+    release_memory()
+    return site
 
 
 @st.cache_data(show_spinner=False)
 def get_rgb_overlay(site_key: str, flight: str, _site, cache_key: str):
     rgb = S.read_on_grid(RESULTS / site_key / flight / "rgb_display.tif", _site.grid, bands=[1, 2, 3])
     rgb[:, ~_site.inside] = np.nan
-    return render.rgb_overlay(rgb, _site.grid)
+    out = render.rgb_overlay(rgb, _site.grid)
+    del rgb
+    release_memory()
+    return out
+
+
+@st.cache_data(show_spinner=False, max_entries=24)
+def overlay(kind: str, key: tuple, _site, _array=None):
+    """Map overlay built once per (kind, key) and reused across reruns."""
+    if kind == "cover":
+        out = render.cover_overlay(_site.cover[key[0]], _site.grid)
+    elif kind == "water":
+        out = render.mask_overlay(_site.water, _site.grid, render.WATER)
+    elif kind == "plantable":
+        out = render.mask_overlay(_array, _site.grid, render.PLANTABLE)
+    elif kind == "change":
+        out = render.classes_overlay(_array, _site.grid, {1: render.GAIN, 2: render.LOSS})
+    else:
+        raise ValueError(kind)
+    release_memory()
+    return out
 
 
 @st.cache_data(show_spinner=False)
@@ -222,9 +260,22 @@ st.markdown(f'<p class="pm-sub">{SITE_NAMES.get(site_key, site_key)} · {summ_a[
             f'{len(flights)} drone flights</p>', unsafe_allow_html=True)
 
 
+@st.cache_data(show_spinner=False, max_entries=12)
+def _plantable(key: tuple, _site, dry: str, open_max, buffer_m, min_patch):
+    out = S.plantable_area(_site.cover[dry], _site.water, _site.inside, _site.grid.res,
+                           open_max_pct=open_max, water_buffer_m=buffer_m, min_patch_m2=min_patch)
+    release_memory()
+    return out
+
+
 def plantable_now(open_max=30, buffer_m=15, min_patch=100):
-    return S.plantable_area(site.cover[dry_flight], site.water, site.inside, site.grid.res,
-                            open_max_pct=open_max, water_buffer_m=buffer_m, min_patch_m2=min_patch)
+    return _plantable((site_key, boundary_name, dry_flight, open_max, buffer_m, min_patch), site, dry_flight,
+                      open_max, buffer_m, min_patch)
+
+
+def plantable_overlay(open_max=30, buffer_m=15):
+    return overlay("plantable", (site_key, boundary_name, dry_flight, open_max, buffer_m), site,
+                   plantable_now(open_max, buffer_m))
 
 
 def tree_count_for(flight):
@@ -259,8 +310,8 @@ def map_tabs():
         with tab:
             m = base_map(site)
             add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
-            add_overlay(m, render.cover_overlay(site.cover[f], site.grid), "Green cover", show=False, opacity=0.8)
-            add_overlay(m, render.mask_overlay(site.water, site.grid, render.WATER), "Water", show=False)
+            add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
+            add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
             tc = tree_count_for(f)
             if tc is not None:
                 add_trees(m, tc, show=False)
@@ -285,7 +336,7 @@ def change_block(key):
     c[2].metric("Net change", f"{gained - lost:+.2f} ha")
     m = base_map(site)
     add_overlay(m, get_rgb_overlay(site_key, flight_a, site, f"{site_key}-{flight_a}-{boundary_name}"), "Drone image", opacity=0.6)
-    add_overlay(m, render.classes_overlay(ch, site.grid, {1: render.GAIN, 2: render.LOSS}), "Change")
+    add_overlay(m, overlay("change", (flight_a, flight_b, site_key, boundary_name), site, ch), "Change")
     add_boundary(m, boundary_gdf)
     show_map(m, key=key)
     st.caption(f"Green = became green, red = lost green cover, from {label(flight_b)} to {label(flight_a)}. "
@@ -347,9 +398,9 @@ def page_map():
     plant = plantable_now()
     m = base_map(site, 640)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), f"Drone image {label(f)}")
-    add_overlay(m, render.cover_overlay(site.cover[f], site.grid), "Green cover", show=False, opacity=0.8)
-    add_overlay(m, render.mask_overlay(site.water, site.grid, render.WATER), "Water", show=False)
-    add_overlay(m, render.mask_overlay(plant, site.grid, render.PLANTABLE), "Plantable ground", show=False)
+    add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
+    add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
+    add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
     tc = tree_count_for(f)
     if tc is not None:
         add_trees(m, tc, show=False)
@@ -414,7 +465,7 @@ def page_zones():
                        planner.seedlings_per_ha(3.0), 0.15, trees_xy=txy)
     m = base_map(site, 480)
     add_overlay(m, get_rgb_overlay(site_key, flight_a, site, f"{site_key}-{flight_a}-{boundary_name}"), "Drone image")
-    add_overlay(m, render.mask_overlay(plant, site.grid, render.PLANTABLE), "Plantable ground", show=False)
+    add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="zones-map", height=480)
     st.dataframe(tab.rename(columns=NICE), hide_index=True, use_container_width=True)
@@ -452,7 +503,7 @@ def page_planner():
     tab = tab[tab["plantable_ha"] > 0][["zone", "plantable_ha", "seedlings"]].rename(columns=NICE)
     m = base_map(site, 460)
     add_overlay(m, get_rgb_overlay(site_key, dry_flight, site, f"{site_key}-{dry_flight}-{boundary_name}"), "Drone image")
-    add_overlay(m, render.mask_overlay(plant, site.grid, render.PLANTABLE), "Plantable ground")
+    add_overlay(m, plantable_overlay(open_max, buffer_m), "Plantable ground")
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="planner-map", height=460)
     st.dataframe(tab, hide_index=True, use_container_width=True)
@@ -527,3 +578,4 @@ when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Compute
     "Management zones": page_zones, "Planting planner": page_planner, "Satellite trend": page_satellite,
     "About and methods": page_about,
 }[page]()
+release_memory()
