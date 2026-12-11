@@ -870,8 +870,6 @@ when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Compute
 temporary {BLOCK_M} m blocks until the department's zones are added. The green threshold (Excess Green above 0.05)
 and the seedling size and shape limits were set by visual checks on these flights; they are not taken from the
 references below and should be checked against field counts.
-
-**Credit**: app design and approach adapted from ForestSight.
 """)
     references_block()
     rows = [site.summaries[f] for f in flights]
