@@ -140,3 +140,13 @@ def test_clean_drops_haze():
     d = pd.DataFrame({"date": ["2022-01-01", "2022-01-06"], "ndvi": [0.01, 0.5]})
     assert s2.clean(d)["ndvi"].tolist() == [0.5]
     assert s2.clean(None) is None
+
+
+def test_seasonal_groups_dry_season_across_new_year():
+    d = pd.DataFrame({"date": ["2023-11-10", "2024-01-15", "2024-03-01", "2024-06-01", "2024-12-05"],
+                      "ndvi": [0.4, 0.6, 0.5, 0.8, 0.7]})
+    s = s2.seasonal(d).set_index(["year", "season"])
+    assert s.loc[(2024, "dry"), "ndvi"] == 0.5 and s.loc[(2024, "dry"), "n_dates"] == 3
+    assert s.loc[(2024, "wet"), "ndvi"] == 0.8
+    assert s.loc[(2025, "dry"), "ndvi"] == 0.7
+    assert len(s2.seasonal(None)) == 0

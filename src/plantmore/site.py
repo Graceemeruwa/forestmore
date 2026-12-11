@@ -162,14 +162,52 @@ def change_map(cover_a: np.ndarray, cover_b: np.ndarray, threshold=GREEN_CELL_PC
 
 # ---------------------------------------------------------------- plantable
 
+def near_points(xy, grid: "Grid", radius_m: float) -> np.ndarray:
+    """Cells within `radius_m` of any point (x, y in the grid CRS)."""
+    from scipy import ndimage as ndi
+
+    mask = np.zeros(grid.shape, bool)
+    if xy is None or len(xy) == 0 or radius_m <= 0:
+        return mask
+    rows, cols = _xy_to_rc(np.asarray(xy, float), grid)
+    ok = (rows >= 0) & (rows < grid.shape[0]) & (cols >= 0) & (cols < grid.shape[1])
+    mask[rows[ok], cols[ok]] = True
+    if not mask.any():
+        return mask
+    return ndi.distance_transform_edt(~mask) * grid.res <= radius_m
+
+
+def combine_plants(trees_xy, trees_radius, young_xy, min_sep_m: float = 1.0):
+    """Young plants that are not already part of a detected larger tree crown.
+
+    A young plant is dropped when its centre lies within the larger tree's crown
+    radius (at least `min_sep_m`). Returns a boolean keep-mask for young_xy.
+    """
+    young_xy = np.asarray(young_xy, float).reshape(-1, 2)
+    if len(young_xy) == 0 or trees_xy is None or len(trees_xy) == 0:
+        return np.ones(len(young_xy), bool)
+    from scipy.spatial import cKDTree
+
+    trees_xy = np.asarray(trees_xy, float).reshape(-1, 2)
+    radius = np.maximum(np.asarray(trees_radius, float), min_sep_m)
+    tree = cKDTree(young_xy)
+    drop = np.zeros(len(young_xy), bool)
+    for (x, y), r in zip(trees_xy, radius):
+        for i in tree.query_ball_point((x, y), r):
+            drop[i] = True
+    return ~drop
+
+
 def plantable_area(cover_dry: np.ndarray, water: np.ndarray, inside: np.ndarray, res: float,
-                   open_max_pct: float = 30, water_buffer_m: float = 15, min_patch_m2: float = 100) -> np.ndarray:
+                   open_max_pct: float = 30, water_buffer_m: float = 15, min_patch_m2: float = 100,
+                   exclude: np.ndarray | None = None) -> np.ndarray:
     """Open ground that could be planted.
 
     Uses a dry-season flight, when grass is brown and mostly trees and shrubs stay
     green. Open = less than `open_max_pct` % green. Excludes water plus a buffer
-    and drops patches smaller than `min_patch_m2`. Roads and buildings inside the
-    boundary are not separated yet; add them as an exclusion layer.
+    and drops patches smaller than `min_patch_m2`. `exclude` removes further cells,
+    e.g. ground around trees and seedlings already planted (see near_points).
+    Roads and buildings inside the boundary are not separated yet.
     """
     from scipy import ndimage as ndi
 
@@ -179,6 +217,8 @@ def plantable_area(cover_dry: np.ndarray, water: np.ndarray, inside: np.ndarray,
         dist = ndi.distance_transform_edt(~water) * res
         near_water = dist <= water_buffer_m
     plant = open_ground & inside & ~near_water
+    if exclude is not None:
+        plant &= ~exclude
     return _drop_small(plant, min_patch_m2 / (res * res))
 
 

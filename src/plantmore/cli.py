@@ -34,6 +34,11 @@ def main(argv=None):
     b.add_argument("results")
     b.add_argument("--out", required=True)
 
+    sd = sub.add_parser("seedlings", help="detect young trees and seedlings on the original orthomosaic")
+    sd.add_argument("src")
+    sd.add_argument("--out", required=True, help="output CSV")
+    sd.add_argument("--res", type=float, default=0.03, help="working resolution in metres")
+
     s2 = sub.add_parser("s2", help="update the Sentinel-2 NDVI series for a site")
     s2.add_argument("--boundary", required=True)
     s2.add_argument("--out", required=True, help="CSV path")
@@ -57,6 +62,11 @@ def main(argv=None):
 
         t = detect_trees(args.rgb, args.out, min_score=args.min_score)
         print(json.dumps({"crowns": len(t), "score_ge_0.3": int((t["score"] >= 0.3).sum()), "out": args.out}))
+    elif args.cmd == "seedlings":
+        from .seedlings import detect_seedlings
+
+        t = detect_seedlings(args.src, args.out, res=args.res)
+        print(json.dumps({"young_plants": len(t), "out": args.out}))
     elif args.cmd == "boundary":
         from .process import common_boundary
 

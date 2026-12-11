@@ -89,6 +89,27 @@ def monthly(df):
     return d.groupby("month").agg(ndvi=("ndvi", "median"), n_dates=("ndvi", "size")).reset_index()
 
 
+def seasonal(df):
+    """Median NDVI per season and year, so like is compared with like.
+
+    Dry season = Nov-Mar, counted with the year it ends in (Nov-Dec 2023 + Jan-Mar 2024 -> 2024).
+    Wet season = Apr-Oct.
+    """
+    import pandas as pd
+
+    cols = ["year", "season", "ndvi", "n_dates"]
+    if df is None or len(df) == 0:
+        return pd.DataFrame(columns=cols)
+    d = df.copy()
+    dt = pd.to_datetime(d["date"])
+    m = dt.dt.month
+    d["season"] = np.where(m.isin([11, 12, 1, 2, 3]), "dry", "wet")
+    d["year"] = np.where(m >= 11, dt.dt.year + 1, dt.dt.year)
+    g = d.groupby(["year", "season"]).agg(ndvi=("ndvi", "median"), n_dates=("ndvi", "size")).reset_index()
+    g["ndvi"] = g["ndvi"].round(3)
+    return g[cols]
+
+
 def start_date(csv_path, default: str) -> str:
     """Day after the last date already in the CSV, or `default`."""
     import pandas as pd

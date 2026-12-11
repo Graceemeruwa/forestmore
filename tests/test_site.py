@@ -143,3 +143,28 @@ def test_load_site_end_to_end(tmp_path):
     assert S.pick_dry_flight(st.flights) == ("2022-02", True)
     assert S.pick_dry_flight(["2022-05"]) == ("2022-05", False)
     json.dumps(s)  # plain types only
+
+
+def test_near_points_radius():
+    g = S.Grid(from_origin(X0, Y0, 0.5, 0.5), (40, 40), "EPSG:32631", 0.5)
+    m = S.near_points([(X0 + 10.25, Y0 - 10.25)], g, 1.5)
+    assert m[20, 20] and m[20, 23] and not m[20, 24]   # 3 cells = 1.5 m
+    assert not S.near_points([], g, 1.5).any()
+    assert not S.near_points([(0, 0)], g, 1.5).any()    # outside grid
+
+
+def test_combine_plants_drops_young_inside_big_crowns():
+    trees = [(0.0, 0.0)]
+    keep = S.combine_plants(trees, [2.0], [(0.5, 0.5), (1.9, 0.0), (5.0, 5.0)])
+    assert keep.tolist() == [False, False, True]
+    assert S.combine_plants([], [], [(1.0, 1.0)]).tolist() == [True]
+    assert S.combine_plants(trees, [0.2], [(0.9, 0.0)]).tolist() == [False]  # min separation 1 m
+
+
+def test_plantable_exclude_mask():
+    cover = np.zeros((20, 20), "float32")
+    inside = np.ones((20, 20), bool)
+    water = np.zeros((20, 20), bool)
+    ex = np.zeros((20, 20), bool); ex[:, :10] = True
+    p = S.plantable_area(cover, water, inside, 1.0, water_buffer_m=0, min_patch_m2=0, exclude=ex)
+    assert not p[:, :10].any() and p[:, 10:].all()

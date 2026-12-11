@@ -17,6 +17,7 @@ on:
     paths:
       - "src/plantmore/process.py"
       - "src/plantmore/trees.py"
+      - "src/plantmore/seedlings.py"
       - ".github/workflows/process-flights.yml"
 
 permissions:
@@ -76,16 +77,19 @@ jobs:
       - name: process
         run: |
           plantmore process ortho.tif --name "${{ matrix.name }}" --out out --res 0.10 --display-res 0.30 --app-res 0.50 --write-rgb
-          rm ortho.tif
           echo "source_path: ${{ matrix.path }}" > "out/${{ matrix.name }}/source.txt"
           du -sh out/${{ matrix.name }}/*
+      - name: detect young trees and seedlings (3 cm)
+        run: |
+          plantmore seedlings ortho.tif --out "out/${{ matrix.name }}/seedlings.csv" --res 0.03
+          rm ortho.tif
       - name: detect trees (10 cm)
         run: plantmore trees "out/${{ matrix.name }}/rgb_work.tif" --out "out/${{ matrix.name }}/trees.csv" --min-score 0.1
       - name: keep app layers
         run: |
           mkdir -p app/${{ matrix.name }}
           cd out/${{ matrix.name }}
-          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif trees.csv ../../app/${{ matrix.name }}/
+          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif trees.csv seedlings.csv ../../app/${{ matrix.name }}/
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.name }}
