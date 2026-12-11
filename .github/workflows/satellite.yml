@@ -1,8 +1,12 @@
 name: satellite trend
 
-# Updates the Sentinel-2 NDVI series for the site (weekly, and when the code changes).
+# Updates the Sentinel-2 NDVI series for every site with results
+# (weekly, after drone processing, and when the code changes).
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["process flights"]
+    types: [completed]
   schedule:
     - cron: "41 4 * * 1"
   push:
@@ -18,9 +22,6 @@ concurrency:
   group: satellite
   cancel-in-progress: false
 
-env:
-  SITE: awba
-
 jobs:
   ndvi:
     runs-on: ubuntu-latest
@@ -31,16 +32,23 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -q -e ".[geo,satellite]"
-      - name: update NDVI series
+      - name: update NDVI series for each site
         run: |
-          set -o pipefail
-          plantmore s2 --boundary "results/$SITE/site_boundary.geojson" --out "results/$SITE/s2_ndvi.csv" --start 2019-01-01 2>&1 | tee "results/$SITE/s2_log.txt"
+          status=0
+          for b in results/*/site_boundary.geojson; do
+            [ -f "$b" ] || continue
+            d=$(dirname "$b")
+            echo "== $d"
+            plantmore s2 --boundary "$b" --out "$d/s2_ndvi.csv" --start 2019-01-01 > "$d/s2_log.txt" 2>&1 || status=1
+            tail -3 "$d/s2_log.txt"
+          done
+          exit $status
       - name: commit
         if: always()
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f "results/$SITE/s2_ndvi.csv" "results/$SITE/s2_log.txt" 2>/dev/null || git add -f "results/$SITE/s2_log.txt"
-          git commit -m "Update Sentinel-2 NDVI for $SITE" || { echo "no change"; exit 0; }
+          git add -f results/*/s2_ndvi.csv results/*/s2_log.txt 2>/dev/null || true
+          git commit -m "Update Sentinel-2 NDVI" || { echo "no change"; exit 0; }
           git pull --rebase
           git push

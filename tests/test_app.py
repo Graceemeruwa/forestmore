@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
 PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
-         "Planting planner", "Satellite trend", "About and methods"]
+         "Planting planner", "Satellite trend", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -59,10 +59,16 @@ def test_change_season_warning(at):
 
 def test_planner_numbers_follow_spacing(at):
     at.sidebar.radio[0].set_value("Planting planner").run()
+    assert not at.slider, "planner should have no sliders"
     per_ha = [m for m in at.metric if m.label == "Seedlings per ha"][0].value
     assert per_ha == "1,111"
-    at.number_input[0].set_value(4.0).run()
+    a = float([m for m in at.metric if m.label == "Plantable area"][0].value.split()[0])
+    sp = [s for s in at.selectbox if s.label == "Spacing"][0]
+    sp.set_value(4.0).run()
     assert [m for m in at.metric if m.label == "Seedlings per ha"][0].value == "625"
+    b = float([m for m in at.metric if m.label == "Plantable area"][0].value.split()[0])
+    assert b < a          # wider spacing keeps new planting further from existing plants
+    sp.set_value(3.0).run()
 
 
 def test_trees_page_table_has_coordinates(at):
@@ -75,14 +81,39 @@ def test_trees_page_table_has_coordinates(at):
         assert df["Latitude"].between(7.43, 7.45).all() and df["Longitude"].between(3.88, 3.90).all()
 
 
-def test_planner_gap_reduces_plantable(at):
-    at.sidebar.radio[0].set_value("Planting planner").run()
-    gap = [s for s in at.slider if s.label == "Keep away from existing plants (m)"][0]
-    gap.set_value(0.0).run()
-    a = float([m for m in at.metric if m.label == "Plantable area"][0].value.split()[0])
-    gap.set_value(3.0).run()
-    b = float([m for m in at.metric if m.label == "Plantable area"][0].value.split()[0])
-    assert b < a
+def test_no_sliders_anywhere(at):
+    for page in PAGES:
+        at.sidebar.radio[0].set_value(page).run()
+        assert not at.slider and not at.sidebar.slider, page
+
+
+def test_overview_change_view_runs(at):
+    at.sidebar.radio[0].set_value("Overview").run()
+    at.session_state["view-Overview"] = "Change map"
+    at.run()
+    assert not at.exception
+    assert [m.label for m in at.metric][-3:] == ["Became green", "Lost green cover", "Net change"]
+    at.session_state["view-Overview"] = None
+    at.run()
+
+
+def test_add_site_form_validates(at):
+    at.sidebar.radio[0].set_value("Add a site").run()
+    at.text_input[0].set_value("Test plot")
+    at.text_input[1].set_value("https://example.com/not-drive")
+    at.button[0].click().run()
+    assert any("check the details" in e.value for e in at.error)
+    at.text_input[1].set_value("https://drive.google.com/drive/folders/1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-")
+    at.button[0].click().run()
+    assert not at.error
+    assert any("Upload files" in m.value for m in at.markdown)   # no token in tests: download route shown
+
+
+def test_about_lists_references(at):
+    at.sidebar.radio[0].set_value("About and methods").run()
+    text = " ".join(m.value for m in at.markdown)
+    for doi in ("10.13031/2013.27838", "10.1111/2041-210X.13472", "10.1016/j.rse.2014.02.015"):
+        assert doi in text
 
 
 def test_zones_marked_temporary(at):

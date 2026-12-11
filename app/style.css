@@ -1,0 +1,95 @@
+/* PlantMore - app styling. Loaded by streamlit_app.py. Edit colours here. */
+
+:root {
+  --pm-green: #1f6b45;
+  --pm-green-dark: #154d32;
+  --pm-green-soft: #e8f3ec;
+  --pm-sand: #c8a165;
+  --pm-ink: #17241c;
+  --pm-muted: #5f7066;
+  --pm-line: #dfe8e2;
+  --pm-card: #ffffff;
+  --pm-bg: #f6f8f6;
+  --pm-radius: 14px;
+  --pm-shadow: 0 1px 2px rgba(16, 40, 24, .06), 0 4px 14px rgba(16, 40, 24, .06);
+}
+
+/* page */
+.stApp { background: var(--pm-bg); }
+.block-container { padding-top: 2.6rem; padding-bottom: 3rem; max-width: 1280px; }
+h1, h2, h3, h4 { color: var(--pm-ink); letter-spacing: -0.01em; }
+h3 { font-weight: 700; }
+p, li { color: var(--pm-ink); }
+
+/* header */
+.pm-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+           margin-bottom: 1.1rem; }
+.pm-title { font-size: 1.85rem; font-weight: 800; color: var(--pm-green-dark); line-height: 1.15; margin: 0; }
+.pm-sub { color: var(--pm-muted); margin: .25rem 0 0 0; font-size: .95rem; }
+.pm-chip { display: inline-block; background: var(--pm-green-soft); color: var(--pm-green-dark);
+           border: 1px solid #cfe5d7; border-radius: 999px; padding: .2rem .7rem; font-size: .8rem;
+           font-weight: 600; margin: .15rem .3rem .15rem 0; white-space: nowrap; }
+.pm-note { color: var(--pm-muted); font-size: .85rem; margin: .2rem 0 .8rem 0; }
+
+/* sidebar */
+section[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid var(--pm-line); }
+section[data-testid="stSidebar"] .block-container { padding-top: 1.2rem; }
+.pm-logo { font-size: 1.45rem; font-weight: 800; color: var(--pm-green-dark); display: flex;
+           align-items: center; gap: .45rem; }
+.pm-logo-sub { color: var(--pm-muted); font-size: .82rem; margin-top: -.15rem; margin-bottom: .8rem; }
+section[data-testid="stSidebar"] div[role="radiogroup"] label { padding: .32rem .5rem; border-radius: 9px;
+           width: 100%; transition: background .15s; }
+section[data-testid="stSidebar"] div[role="radiogroup"] label:hover { background: var(--pm-green-soft); }
+
+/* metric cards */
+div[data-testid="stMetric"] { background: var(--pm-card); border: 1px solid var(--pm-line);
+           border-radius: var(--pm-radius); padding: 14px 16px; box-shadow: var(--pm-shadow); }
+div[data-testid="stMetricLabel"] p { font-size: .82rem; color: var(--pm-muted); font-weight: 600;
+           text-transform: none; }
+div[data-testid="stMetricValue"] { color: var(--pm-ink); font-weight: 750; }
+
+/* panels: maps, charts, tables */
+iframe[title="streamlit_folium.st_folium"] { border-radius: var(--pm-radius); box-shadow: var(--pm-shadow);
+           border: 1px solid var(--pm-line); }
+div[data-testid="stPlotlyChart"] { background: var(--pm-card); border: 1px solid var(--pm-line);
+           border-radius: var(--pm-radius); padding: 6px; box-shadow: var(--pm-shadow); }
+div[data-testid="stDataFrame"] { border-radius: var(--pm-radius); overflow: hidden; border: 1px solid var(--pm-line); }
+div[data-testid="stExpander"] { background: var(--pm-card); border-radius: var(--pm-radius); }
+div[data-testid="stAlert"] { border-radius: var(--pm-radius); }
+
+/* buttons and inputs */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
+           border-radius: 10px; font-weight: 600; border: 1px solid var(--pm-green); color: var(--pm-green); }
+.stButton > button[kind^="primary"], .stFormSubmitButton > button[kind^="primary"],
+.stDownloadButton > button[kind^="primary"] { background: var(--pm-green); border-color: var(--pm-green); }
+.stButton > button[kind^="primary"] p, .stFormSubmitButton > button[kind^="primary"] p,
+.stDownloadButton > button[kind^="primary"] p { color: #fff !important; }
+div[data-baseweb="select"] > div, div[data-baseweb="input"] > div { border-radius: 10px; }
+div[data-testid="stSegmentedControl"] button { border-radius: 10px; }
+
+/* footer note */
+.pm-foot { color: var(--pm-muted); font-size: .78rem; margin-top: 2rem; border-top: 1px solid var(--pm-line);
+           padding-top: .8rem; }
+
+/* tablet */
+@media (max-width: 1024px) {
+  .block-container { padding-left: 1.2rem; padding-right: 1.2rem; }
+}
+
+/* phone */
+@media (max-width: 640px) {
+  .block-container { padding: 3.2rem .7rem 2rem .7rem; }
+  .pm-title { font-size: 1.35rem; }
+  .pm-sub { font-size: .85rem; }
+  div[data-testid="stMetric"] { padding: 10px 12px; }
+  div[data-testid="stMetricValue"] { font-size: 1.45rem; }
+  div[data-testid="stMetricLabel"] p { font-size: .76rem; }
+  div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] * { white-space: normal !important;
+           overflow: visible !important; text-overflow: clip !important; }
+  /* two cards per row instead of one long column */
+  div[data-testid="stHorizontalBlock"]:has(> div div[data-testid="stMetric"]) { flex-wrap: wrap; gap: .5rem; }
+  div[data-testid="stHorizontalBlock"]:has(> div div[data-testid="stMetric"]) > div[data-testid="stColumn"] {
+           min-width: calc(50% - .25rem) !important; flex: 1 1 calc(50% - .25rem) !important; }
+  iframe[title="streamlit_folium.st_folium"] { height: 62vh !important; min-height: 320px; }
+  div[data-testid="stPlotlyChart"] { padding: 2px; }
+}

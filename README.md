@@ -23,25 +23,47 @@ First site: Awba Dam replanting area, University of Ibadan, Oyo State, Nigeria
 | Zones | The department's zone map (upload), or temporary blocks until it is added | Per-zone table and download |
 | Satellite trend | Sentinel-2 NDVI (10 m), weekly, with same-season comparison by year | Microsoft Planetary Computer, no account needed |
 
+## Add a site (plug and play)
+
+In the app, open **Add a site**: give a name, a Google Drive link to the drone images (a folder with one
+orthomosaic per flight, month and year in the folder or file name, or a single GeoTIFF with its flight month),
+and optionally the site boundary (zipped shapefile, KML/KMZ, GeoJSON or GeoPackage). The app checks the link
+and the boundary, then either
+
+- saves the site to GitHub itself, if the owner has added a token to the app's Streamlit secrets:
+
+  ```toml
+  # Streamlit Cloud -> app -> Settings -> Secrets
+  [github]
+  token = "a fine-grained token with Contents: read and write on this repository"
+  repo = "Patriciashomide/PlantMore"
+  ```
+
+- or gives a zip with a `sites/<name>` folder to upload on GitHub (Add file -> Upload files). Anyone with write
+  access can do this.
+
+Either way, the change to `sites/` starts processing. Each site lives in `sites/<name>/site.yaml`
+(+ optional `boundary.geojson`); results go to `results/<name>/`.
+
 ## How it runs
 
 ```
-Google Drive folder (one subfolder per flight, e.g. "February_2026/ortho.tif")
-   |  daily: .github/workflows/process-flights.yml
+sites/<name>/site.yaml -> Google Drive link (one orthomosaic per flight, e.g. "February_2026/ortho.tif")
+   |  daily, and whenever sites/ changes: .github/workflows/process-flights.yml
    v
 discover new flights -> download -> process (10 cm) -> detect trees -> app layers
    |
-results/awba/<YYYY-MM>/   summary.json, footprint, display image, cover, greenness, trees.csv
-results/awba/site_boundary.geojson, flights.json
-results/awba/s2_ndvi.csv  weekly: .github/workflows/satellite.yml
+results/<name>/<YYYY-MM>/  summary.json, footprint, display image, cover, greenness, trees.csv, seedlings.csv
+results/<name>/site_boundary.geojson, flights.json, site.json
+results/<name>/s2_ndvi.csv weekly and after each drone run: .github/workflows/satellite.yml
    |
 app/streamlit_app.py  (Streamlit Community Cloud)
 ```
 
-Adding a flight: put the orthomosaic (GeoTIFF, RGB, projected in metres) in the Drive
-folder, inside a folder or file name that contains the month and year (for example
+Adding a flight to an existing site: put the orthomosaic (GeoTIFF, RGB, projected in metres) in the site's
+Drive folder, inside a folder or file name that contains the month and year (for example
 `March_2027/ortho.tif` or `2027-03_awba.tif`). The next daily run processes it. To run
-at once: GitHub -> Actions -> process flights -> Run workflow.
+at once: GitHub -> Actions -> process flights -> Run workflow (tick "Reprocess" to redo every flight).
 
 Full-resolution (10 cm) products of each run can be downloaded from that run's page for 30 days.
 
@@ -95,6 +117,22 @@ tests/           unit and end-to-end tests
 - Species are not identified: an RGB camera cannot separate species reliably without labelled field examples.
 - Plantable ground does not yet exclude roads, paths, buildings or very recent planting rows.
 - No elevation models, so no tree heights or slope rules.
+
+## Methods and references
+
+Every DOI below was checked against Crossref (none retracted or corrected as of Dec 2026).
+
+- Excess Green index: Woebbecke et al. 1995, https://doi.org/10.13031/2013.27838; Meyer & Neto 2008, https://doi.org/10.1016/j.compag.2008.03.009
+- VARI: Gitelson et al. 2002, https://doi.org/10.1016/S0034-4257%2801%2900289-9
+- Tree crowns (DeepForest): Weinstein et al. 2019, https://doi.org/10.3390/rs11111309; Weinstein et al. 2020, https://doi.org/10.1111/2041-210X.13472
+- Seedlings from drone RGB: Buters et al. 2019, https://doi.org/10.3390/drones3030053
+- NDVI: Tucker 1979, https://doi.org/10.1016/0034-4257%2879%2990013-0
+- Sentinel-2: Drusch et al. 2012, https://doi.org/10.1016/j.rse.2011.11.026; scene classification (Sen2Cor): Main-Knorn et al. 2017, https://doi.org/10.1117/12.2278218
+- Sentinel-2 offset from processing baseline 04.00: ESA, https://sentinel.esa.int/web/sentinel/technical-guides/sentinel-2-msi/level-2a-algorithms-products
+- Accuracy assessment (planned): Olofsson et al. 2014, https://doi.org/10.1016/j.rse.2014.02.015
+
+The green threshold (ExG > 0.05), seedling size and shape limits, water rule and planner settings were set by
+visual checks on these flights and are stated in the app; they should be checked against field counts.
 
 ## Credit
 

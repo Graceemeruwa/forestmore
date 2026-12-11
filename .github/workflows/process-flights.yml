@@ -1,7 +1,8 @@
 name: process flights
 
-# Finds orthomosaics in the Drive folder, processes any flight without results,
-# and saves the app layers to results/awba/. Runs daily and on demand.
+# For every site in sites/<site>/site.yaml: finds orthomosaics behind its Drive link,
+# processes any flight without results and saves the app layers to results/<site>/.
+# Runs daily, when a site is added or changed, and on demand.
 # Full-resolution (10 cm) products are kept as downloadable run artifacts.
 on:
   workflow_dispatch:
@@ -15,9 +16,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "src/plantmore/process.py"
-      - "src/plantmore/trees.py"
-      - "src/plantmore/seedlings.py"
+      - "sites/**"
       - ".github/workflows/process-flights.yml"
 
 permissions:
@@ -26,10 +25,6 @@ permissions:
 concurrency:
   group: process-flights
   cancel-in-progress: false
-
-env:
-  DRIVE_FOLDER: 1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-
-  SITE: awba
 
 jobs:
   discover:
@@ -46,8 +41,8 @@ jobs:
       - id: plan
         run: |
           ALL=""
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.reprocess_all }}" = "true" ]; then ALL="--all"; fi
-          M=$(python -m plantmore.drive "$DRIVE_FOLDER" "results/$SITE" $ALL)
+          if [ "${{ inputs.reprocess_all }}" = "true" ]; then ALL="--all"; fi
+          M=$(python -m plantmore.sites plan --sites sites --results results $ALL)
           echo "$M"
           echo "matrix=$M" >> "$GITHUB_OUTPUT"
           echo "count=$(echo "$M" | python -c 'import json,sys;print(len(json.load(sys.stdin)["include"]))')" >> "$GITHUB_OUTPUT"
@@ -76,27 +71,27 @@ jobs:
         run: gdown "https://drive.google.com/uc?id=${{ matrix.id }}" -O ortho.tif 2>&1 | tail -3 && ls -la ortho.tif
       - name: process
         run: |
-          plantmore process ortho.tif --name "${{ matrix.name }}" --out out --res 0.10 --display-res 0.30 --app-res 0.50 --write-rgb
-          echo "source_path: ${{ matrix.path }}" > "out/${{ matrix.name }}/source.txt"
-          du -sh out/${{ matrix.name }}/*
+          plantmore process ortho.tif --name "${{ matrix.name }}" --out "out/${{ matrix.site }}" --res 0.10 --display-res 0.30 --app-res 0.50 --write-rgb
+          echo "source_path: ${{ matrix.path }}" > "out/${{ matrix.site }}/${{ matrix.name }}/source.txt"
+          du -sh out/${{ matrix.site }}/${{ matrix.name }}/*
       - name: detect young trees and seedlings (3 cm)
         run: |
-          plantmore seedlings ortho.tif --out "out/${{ matrix.name }}/seedlings.csv" --res 0.03
+          plantmore seedlings ortho.tif --out "out/${{ matrix.site }}/${{ matrix.name }}/seedlings.csv" --res 0.03
           rm ortho.tif
       - name: detect trees (10 cm)
-        run: plantmore trees "out/${{ matrix.name }}/rgb_work.tif" --out "out/${{ matrix.name }}/trees.csv" --min-score 0.1
+        run: plantmore trees "out/${{ matrix.site }}/${{ matrix.name }}/rgb_work.tif" --out "out/${{ matrix.site }}/${{ matrix.name }}/trees.csv" --min-score 0.1
       - name: keep app layers
         run: |
-          mkdir -p app/${{ matrix.name }}
-          cd out/${{ matrix.name }}
-          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif trees.csv seedlings.csv ../../app/${{ matrix.name }}/
+          mkdir -p app/${{ matrix.site }}/${{ matrix.name }}
+          cd "out/${{ matrix.site }}/${{ matrix.name }}"
+          cp summary.json footprint.geojson source.txt rgb_display.tif greenness_exg_app.tif green_cover_app.tif trees.csv seedlings.csv "$GITHUB_WORKSPACE/app/${{ matrix.site }}/${{ matrix.name }}/"
       - uses: actions/upload-artifact@v4
         with:
-          name: app-${{ matrix.name }}
+          name: app-${{ matrix.site }}-${{ matrix.name }}
           path: app/
       - uses: actions/upload-artifact@v4
         with:
-          name: full-10cm-${{ matrix.name }}
+          name: full-10cm-${{ matrix.site }}-${{ matrix.name }}
           path: out/
           retention-days: 30
 
@@ -115,24 +110,16 @@ jobs:
           pattern: app-*
           merge-multiple: true
           path: incoming
-      - name: merge into results and rebuild site boundary
+      - name: merge into results and rebuild site files
         run: |
-          mkdir -p "results/$SITE" incoming
-          ls incoming
-          for d in incoming/*/; do [ -d "$d" ] && rm -rf "results/$SITE/$(basename "$d")" && cp -r "$d" "results/$SITE/"; done
-          plantmore boundary "results/$SITE" --out "results/$SITE/site_boundary.geojson"
-          python - <<'EOF'
-          import json, glob, os
-          site = os.environ["SITE"]
-          rows = [json.load(open(p)) for p in sorted(glob.glob(f"results/{site}/*/summary.json"))]
-          json.dump(rows, open(f"results/{site}/flights.json", "w"), indent=2)
-          print(json.dumps(rows, indent=2))
-          EOF
+          mkdir -p incoming
+          find incoming -maxdepth 2 -type d
+          python -m plantmore.sites merge --incoming incoming --sites sites --results results
       - name: commit results
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f "results/$SITE"
-          git commit -m "Update results for $SITE" || { echo "no change"; exit 0; }
+          git add -f results
+          git commit -m "Update drone results" || { echo "no change"; exit 0; }
           git pull --rebase
           git push

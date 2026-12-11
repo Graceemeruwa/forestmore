@@ -39,18 +39,19 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         "exg_median": "Greenness score"}
 PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
-         "Planting planner", "Satellite trend", "About and methods"]
+         "Planting planner", "Satellite trend", "Add a site", "About and methods"]
 
-st.set_page_config(page_title="PlantMore", page_icon="🌱", layout="wide")
-st.markdown("""
-<style>
-.block-container {padding-top: 3.2rem;}
-div[data-testid="stMetric"] {background: #f3f8f2; border: 1px solid #dbe9d8; border-radius: 10px; padding: 10px 14px;}
-div[data-testid="stMetricLabel"] p {font-size: 0.85rem; color: #35563a;}
-.pm-title {font-size: 1.7rem; font-weight: 700; color: #1f5130; margin-bottom: 0;}
-.pm-sub {color: #5d6f60; margin-top: 0;}
-.pm-logo {font-size: 1.5rem; font-weight: 800; color: #1f5130;}
-</style>""", unsafe_allow_html=True)
+st.set_page_config(page_title="PlantMore - plantation monitoring", page_icon="🌱", layout="wide",
+                   initial_sidebar_state="auto")
+st.markdown(f"<style>{(Path(__file__).parent / 'style.css').read_text()}</style>", unsafe_allow_html=True)
+
+MIN_SCORE = 0.3          # tree detector confidence used everywhere (0-1)
+PLANT_GAP_FRACTION = 0.5  # keep new planting half a spacing away from existing plants
+WATER_BUFFER_M = 15
+OPEN_MAX_PCT = 30
+REPLACEMENTS = 0.15
+BLOCK_M = 100
+SPACINGS = [2.0, 2.5, 3.0, 4.0, 5.0, 6.0]
 
 
 # ------------------------------------------------------------------ helpers
@@ -71,6 +72,18 @@ def release_memory():
 def label(flight: str) -> str:
     y, m = flight.split("-")
     return f"{MONTHS[int(m) - 1]} {y} ({S.season(flight)} season)"
+
+
+def site_title(key: str) -> str:
+    import json as _json
+
+    p = RESULTS / key / "site.json"
+    if p.exists():
+        try:
+            return _json.loads(p.read_text()).get("title") or key
+        except ValueError:
+            pass
+    return SITE_NAMES.get(key, key)
 
 
 @st.cache_resource(show_spinner="Loading drone results...")
@@ -200,7 +213,7 @@ def add_young(m, young: pd.DataFrame, show=True, limit=15000):
 
 
 def show_map(m, key, height=520):
-    folium.LayerControl(collapsed=False).add_to(m)
+    folium.LayerControl(collapsed=True, position="topright").add_to(m)
     st_folium(m, height=height, use_container_width=True, returned_objects=[], key=key)
 
 
@@ -234,19 +247,20 @@ def site_boundary_gdf(site):
 # ------------------------------------------------------------------ sidebar
 
 with st.sidebar:
-    st.markdown('<div class="pm-logo">🌱 PlantMore</div>', unsafe_allow_html=True)
-    st.caption("Drone-based plantation monitoring")
+    st.markdown('<div class="pm-logo">🌱 PlantMore</div><div class="pm-logo-sub">Drone-based plantation monitoring'
+                '</div>', unsafe_allow_html=True)
     sites = sorted(p.name for p in RESULTS.iterdir() if (p / "site_boundary.geojson").exists()) if RESULTS.exists() else []
     if not sites:
         st.error("No processed sites found in results/.")
         st.stop()
-    site_key = st.selectbox("Select plantation", sites, index=sites.index(DEFAULT_SITE) if DEFAULT_SITE in sites else 0,
-                            format_func=lambda k: SITE_NAMES.get(k, k))
+    site_key = st.selectbox("Plantation", sites, index=sites.index(DEFAULT_SITE) if DEFAULT_SITE in sites else 0,
+                            format_func=site_title)
     page = st.radio("Menu", PAGES, label_visibility="collapsed")
-    with st.expander("Upload a site boundary"):
+    with st.expander("Use my own boundary"):
         up = st.file_uploader("Shapefile (.zip), KML/KMZ, GeoJSON or GeoPackage",
                               type=["zip", "kml", "kmz", "geojson", "json", "gpkg"])
-        st.caption("Leave empty to use the area covered by every drone flight.")
+        st.caption("All figures are recalculated inside it. Leave empty for the site's own boundary. "
+                   "To add a new plantation with its drone images, use 'Add a site'.")
 
 boundary_bytes, boundary_name = (up.getvalue(), up.name) if up is not None else (None, None)
 try:
@@ -265,18 +279,19 @@ with st.sidebar:
     st.markdown("**Select years**")
     flight_a = st.selectbox("Flight", flights, index=len(flights) - 1, format_func=label, key="fa")
     flight_b = st.selectbox("Compare with", flights, index=0, format_func=label, key="fb")
-    min_score = st.slider("Confidence for larger trees", 0.1, 0.9, 0.3, 0.05,
-                          help="How sure the tree detector must be (0-1) before a crown is counted. Higher = fewer, "
-                               "more certain trees. Not an accuracy percentage.")
     if up is not None:
-        st.success("Using uploaded boundary")
+        st.success("Using your boundary")
+min_score = MIN_SCORE
 
 boundary_gdf = site_boundary_gdf(site)
 summ_a = S.site_summary(site, flight_a)
 
-st.markdown('<div class="pm-title">Plantation Monitoring Made Easy</div>', unsafe_allow_html=True)
-st.markdown(f'<p class="pm-sub">{SITE_NAMES.get(site_key, site_key)} · {summ_a["boundary_ha"]} ha · '
-            f'{len(flights)} drone flights</p>', unsafe_allow_html=True)
+_span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
+st.markdown(f'<div class="pm-hero"><div><div class="pm-title">Plantation Monitoring Made Easy</div>'
+            f'<div class="pm-sub">{site_title(site_key)}</div></div><div>'
+            f'<span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
+            f'<span class="pm-chip">{len(flights)} drone flights</span>'
+            f'<span class="pm-chip">{_span}</span></div></div>', unsafe_allow_html=True)
 
 
 def tree_count_for(flight):
@@ -391,18 +406,22 @@ def kpis():
 
 
 def map_tabs():
-    t1, t2, t3 = st.tabs([label(flight_a), label(flight_b), "Change map"])
-    for tab, f, key in ((t1, flight_a, "ma"), (t2, flight_b, "mb")):
-        with tab:
-            m = base_map(site)
-            add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
-            add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
-            add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
-            add_plants(m, f)
-            add_boundary(m, boundary_gdf)
-            show_map(m, key=f"{key}-{page}")
-    with t3:
+    views = [label(flight_a), label(flight_b), "Change map"] if flight_a != flight_b else [label(flight_a), "Change map"]
+    view = st.segmented_control("Map view", views, default=views[0], key=f"view-{page}",
+                                label_visibility="collapsed") or views[0]
+    if view == "Change map":
         change_block(key=f"mc-{page}")
+        return
+    f = flight_a if view == label(flight_a) else flight_b
+    m = base_map(site)
+    add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
+    add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
+    add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
+    add_plants(m, f)
+    add_boundary(m, boundary_gdf)
+    show_map(m, key=f"map-{view}-{page}")
+    st.markdown('<p class="pm-note">Tap the layers icon (top right of the map) to switch layers.</p>',
+                unsafe_allow_html=True)
 
 
 def change_block(key):
@@ -549,8 +568,8 @@ def page_trees():
     with st.expander("What do confidence and crown size mean?"):
         st.markdown(f"""
 - **Confidence** (larger trees only) is how sure the tree detector is that a box is a tree crown, from 0 to 1.
-  It is not an accuracy percentage. The slider in the sidebar ({min_score:.2f} now) hides detections below it:
-  a higher value gives fewer but more certain trees.
+  It is not an accuracy percentage. Only crowns with confidence {min_score:.1f} or more are counted, the usual
+  cut-off for this detector (Weinstein et al. 2020).
 - **Crown size** is the width of the crown seen from above, measured east-west and north-south. It is not the
   tree's height: height needs elevation data (a surface model), which these flights do not have.
 - **Young trees and seedlings** are found separately on the full-detail (3 cm) image as small, round, strongly
@@ -566,12 +585,9 @@ def page_zones():
                           type=["zip", "geojson", "json", "kml", "gpkg"])
     if zf is None:
         st.info("The department's official management zones have not been added yet. Until then the site is "
-                "split into temporary square blocks so the figures can be read by area. These blocks are not "
-                "the department's zones.")
-        size = st.select_slider("Temporary block size", options=[50, 100, 200], value=100,
-                                format_func=lambda v: f"{v} m")
-    else:
-        size = 100
+                f"split into temporary {BLOCK_M} m square blocks so the figures can be read by area. These blocks "
+                "are not the department's zones.")
+    size = BLOCK_M
     zones = zones_for(site, size, zf)
     zid = S.zone_raster(zones, site.grid)
     plant = plantable_now()
@@ -596,49 +612,46 @@ def page_planner():
             "seedlings that needs. 1) It takes the latest dry-season flight, when grass is brown and open ground "
             "is easy to see. 2) It removes water plus a safety strip, and the ground around every tree and seedling "
             "already detected. 3) It multiplies the remaining area by the planting density for your spacing "
-            "(3 x 3 m = 1,111 per hectare) and adds extra to replace seedlings that die. "
+            "and adds extra to replace seedlings that die. "
             "Example: 2 ha at 3 x 3 m = 2,222 seedlings, plus 15% = 2,556 to order.")
     if not has_dry:
         st.warning("No dry-season flight yet: grass is green in the wet season, so open ground is underestimated.")
-    c = st.columns(4)
+    c = st.columns(3)
     species = c[0].text_input("Species", "Species to plant")
-    spacing = c[1].number_input("Spacing (m)", 1.0, 10.0, 3.0, 0.5)
-    layout = c[2].selectbox("Layout", ["square", "triangular"])
-    allowance = c[3].slider("Extra for replacements", 0, 30, 15, 1, format="%d%%") / 100
-    c2 = st.columns(4)
-    open_max = c2[0].slider("Open ground = green below", 10, 60, 30, 5, format="%d%%",
-                            help="A 0.5 m cell is open ground when less than this share of it is green.")
-    buffer_m = c2[1].slider("Keep away from water (m)", 0, 50, 15, 5)
-    gap = c2[2].slider("Keep away from existing plants (m)", 0.0, 5.0, float(spacing) / 2, 0.5,
-                       help="No new planting within this distance of a tree or seedling already there. "
-                            "Half the spacing is a good default.")
-    size = c2[3].select_slider("Temporary block size", options=[50, 100, 200], value=100,
-                               format_func=lambda v: f"{v} m")
-    plant = plantable_now(open_max, buffer_m, plant_gap_m=gap)
+    spacing = c[1].selectbox("Spacing", SPACINGS, index=SPACINGS.index(3.0),
+                             format_func=lambda v: f"{v:g} x {v:g} m")
+    layout = c[2].selectbox("Layout", ["square", "triangular"],
+                            format_func=lambda v: {"square": "Square rows", "triangular": "Triangular (offset rows)"}[v])
+    gap = spacing * PLANT_GAP_FRACTION
+    plant = plantable_now(OPEN_MAX_PCT, WATER_BUFFER_M, plant_gap_m=gap)
     plant_ha = float(plant.sum() * site.grid.cell_ha)
-    need = planner.seedlings_needed(plant_ha, spacing, layout, allowance)
+    need = planner.seedlings_needed(plant_ha, spacing, layout, REPLACEMENTS)
     k = st.columns(4)
     k[0].metric("Plantable area", f"{plant_ha:.2f} ha")
     k[1].metric("Seedlings per ha", f"{need['per_ha']:,}")
     k[2].metric("Seedlings to plant", f"{need['base']:,}")
-    k[3].metric("Total incl. replacements", f"{need['total']:,}")
-    zones = S.grid_zones(boundary_gdf, size_m=size)
+    k[3].metric(f"Total incl. {REPLACEMENTS:.0%} extra", f"{need['total']:,}")
+    st.markdown(f'<p class="pm-note">Settings used: open ground = less than {OPEN_MAX_PCT}% green in the '
+                f'{label(dry_flight)} flight · at least {WATER_BUFFER_M} m from water · at least {gap:g} m (half the '
+                f'spacing) from any tree or seedling already there · patches of 100 m² or more · {REPLACEMENTS:.0%} '
+                f'extra seedlings to replace losses.</p>', unsafe_allow_html=True)
+    zones = S.grid_zones(boundary_gdf, size_m=BLOCK_M)
     zid = S.zone_raster(zones, site.grid)
     tab = S.zone_table(zones, zid, site.grid, site.cover[dry_flight], site.water, plant,
-                       planner.seedlings_per_ha(spacing, layout), allowance)
+                       planner.seedlings_per_ha(spacing, layout), REPLACEMENTS)
     tab = tab[tab["plantable_ha"] > 0][["zone", "plantable_ha", "seedlings"]].rename(columns=NICE)
     m = base_map(site, 460)
     add_overlay(m, get_rgb_overlay(site_key, dry_flight, site, f"{site_key}-{dry_flight}-{boundary_name}"), "Drone image")
-    add_overlay(m, plantable_overlay(open_max, buffer_m, gap), "Plantable ground")
+    add_overlay(m, plantable_overlay(OPEN_MAX_PCT, WATER_BUFFER_M, gap), "Plantable ground")
     add_plants(m, dry_flight)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="planner-map", height=460)
     st.dataframe(tab, hide_index=True, use_container_width=True)
     st.download_button("Download planting plan (CSV)", tab.assign(Species=species, **{"Spacing (m)": spacing}, Layout=layout)
                        .to_csv(index=False), f"planting_plan_{site_key}.csv", "text/csv")
-    st.caption(f"Plantable = open ground in the {label(dry_flight)} flight, at least {buffer_m} m from water and "
-               f"{gap:g} m from any detected tree or seedling, in patches of 100 m² or more. Roads, paths and very "
-               "small seedlings the detector missed are not removed: check on the map before ordering seedlings.")
+    st.caption(f"Yellow on the map = plantable ground. Blocks are temporary {BLOCK_M} m squares, not the "
+               "department's zones. Roads, paths and very small seedlings the detector missed are not removed: "
+               "check on the map before ordering seedlings.")
 
 
 def page_satellite():
@@ -705,9 +718,127 @@ def page_satellite():
                "Dotted lines mark drone flights. This shows the whole site's greening and drying, not individual trees.")
 
 
+def page_add_site():
+    from plantmore.sites import commit_files, package_zip, parse_drive_link, site_files
+
+    st.subheader("Add a site")
+    st.markdown("Add another plantation with its boundary and a link to its drone images. Processing runs "
+                "automatically on GitHub (usually under an hour per flight), then the site appears in the "
+                "Plantation list.")
+    with st.form("add-site"):
+        title = st.text_input("Site name", placeholder="e.g. Botanical Garden teak block")
+        link = st.text_input("Link to the drone images (Google Drive)",
+                             placeholder="https://drive.google.com/drive/folders/...",
+                             help="A Drive folder with one orthomosaic (GeoTIFF) per flight, with the month and year "
+                                  "in the folder or file name (e.g. 'March_2026'), or a link to a single GeoTIFF. "
+                                  "Share it as 'Anyone with the link can view'.")
+        c = st.columns(2)
+        year = c[0].selectbox("Flight year (single image only)", list(range(2015, 2031))[::-1],
+                              index=list(range(2015, 2031))[::-1].index(2026))
+        month = c[1].selectbox("Flight month (single image only)", list(range(1, 13)), format_func=lambda m: MONTHS[m - 1])
+        bfile = st.file_uploader("Site boundary (optional): zipped shapefile, KML/KMZ, GeoJSON or GeoPackage",
+                                 type=["zip", "kml", "kmz", "geojson", "json", "gpkg"])
+        go_ = st.form_submit_button("Check and add site", type="primary")
+    if not go_:
+        return
+    try:
+        kind, _ = parse_drive_link(link)
+        geojson = None
+        if bfile is not None:
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / bfile.name
+                p.write_bytes(bfile.getvalue())
+                b = load_boundary(p)
+            geojson = b.to_crs(4326).to_json()
+            st.success(f"Boundary read: {b['area_ha'].iloc[0]:.2f} ha.")
+        slug, files = site_files(title, link, geojson, f"{year}-{month:02d}" if kind == "file" else None)
+    except Exception as e:
+        st.error(f"Please check the details: {e}")
+        return
+    existing = {p.name for p in (ROOT / "sites").glob("*")} | {p.name for p in RESULTS.glob("*")}
+    if slug in existing:
+        st.error(f"A site called '{slug}' already exists. Choose another name.")
+        return
+    token, repo = None, None
+    try:
+        token, repo = st.secrets["github"]["token"], st.secrets["github"]["repo"]
+    except Exception:
+        pass
+    if token and repo:
+        try:
+            commit_files(files, repo, token, f"Add site {title}")
+            st.success(f"Site '{title}' added. Processing has started; it appears in the Plantation list when done.")
+        except Exception as e:
+            st.error(f"Could not save the site to GitHub ({e}). Use the download below instead.")
+            token = None
+    if not (token and repo):
+        st.download_button("Download the site folder (zip)", package_zip(files), f"site_{slug}.zip", "application/zip",
+                           type="primary")
+        st.markdown(f"""
+**To start processing** (anyone with write access to the repository can do this):
+1. Unzip the file. It contains a folder `sites/{slug}`.
+2. On GitHub, open the repository, click **Add file → Upload files**, and drag the **`sites`** folder in.
+3. Click **Commit changes**. Processing starts automatically.
+
+*To skip these steps in future, the repository owner can add a GitHub token in the app's Streamlit secrets
+(see the README).*
+""")
+
+
+REFERENCES = [
+    ("Woebbecke, D. M., Meyer, G. E., Von Bargen, K., & Mortensen, D. A. (1995). Color indices for weed "
+     "identification under various soil, residue, and lighting conditions. Transactions of the ASAE, 38(1), 259-269.",
+     "10.13031/2013.27838", "Excess Green index (green cover, greenness score, seedlings)"),
+    ("Meyer, G. E., & Neto, J. C. (2008). Verification of color vegetation indices for automated crop imaging "
+     "applications. Computers and Electronics in Agriculture, 63(2), 282-293.",
+     "10.1016/j.compag.2008.03.009", "Use and limits of colour vegetation indices"),
+    ("Gitelson, A. A., Kaufman, Y. J., Stark, R., & Rundquist, D. (2002). Novel algorithms for remote estimation of "
+     "vegetation fraction. Remote Sensing of Environment, 80(1), 76-87.",
+     "10.1016/S0034-4257(01)00289-9", "VARI, an alternative RGB index computed by the code"),
+    ("Weinstein, B. G., Marconi, S., Bohlman, S., Zare, A., & White, E. (2019). Individual tree-crown detection in "
+     "RGB imagery using semi-supervised deep learning neural networks. Remote Sensing, 11(11), 1309.",
+     "10.3390/rs11111309", "Tree crown detection model"),
+    ("Weinstein, B. G., Marconi, S., Aubry-Kientz, M., Vincent, G., Senyondo, H., & White, E. P. (2020). DeepForest: "
+     "A Python package for RGB deep learning tree crown delineation. Methods in Ecology and Evolution, 11(12), "
+     "1743-1751.", "10.1111/2041-210X.13472", "Larger trees (DeepForest software and confidence score)"),
+    ("Buters, T., Belton, D., & Cross, A. (2019). Seed and seedling detection using unmanned aerial vehicles and "
+     "automated image classification in the monitoring of ecological recovery. Drones, 3(3), 53.",
+     "10.3390/drones3030053", "Detecting seedlings from drone RGB imagery"),
+    ("Tucker, C. J. (1979). Red and photographic infrared linear combinations for monitoring vegetation. "
+     "Remote Sensing of Environment, 8(2), 127-150.", "10.1016/0034-4257(79)90013-0", "NDVI"),
+    ("Drusch, M., et al. (2012). Sentinel-2: ESA's optical high-resolution mission for GMES operational services. "
+     "Remote Sensing of Environment, 120, 25-36.", "10.1016/j.rse.2011.11.026", "Sentinel-2 imagery"),
+    ("Main-Knorn, M., Pflug, B., Louis, J., Debaecker, V., Müller-Wilm, U., & Gascon, F. (2017). Sen2Cor for "
+     "Sentinel-2. Proc. SPIE 10427, Image and Signal Processing for Remote Sensing XXIII.",
+     "10.1117/12.2278218", "Cloud, shadow and water mask (scene classification)"),
+    ("Olofsson, P., Foody, G. M., Herold, M., Stehman, S. V., Woodcock, C. E., & Wulder, M. A. (2014). Good practices "
+     "for estimating area and assessing accuracy of land change. Remote Sensing of Environment, 148, 42-57.",
+     "10.1016/j.rse.2014.02.015", "Planned accuracy assessment"),
+]
+WEB_SOURCES = [
+    ("ESA. Sentinel-2 Level-2A algorithms and products: processing baseline 04.00 offset (BOA_ADD_OFFSET).",
+     "https://sentinel.esa.int/web/sentinel/technical-guides/sentinel-2-msi/level-2a-algorithms-products",
+     "Removing the +1000 offset from scenes after 25 Jan 2022"),
+    ("Microsoft Planetary Computer: Sentinel-2 Level-2A collection.",
+     "https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a", "Source of the satellite scenes"),
+    ("DeepForest pre-trained tree model (weecology/deepforest-tree).",
+     "https://huggingface.co/weecology/deepforest-tree", "Model weights used"),
+]
+
+
+def references_block():
+    st.markdown("**References**")
+    for text, doi, use in REFERENCES:
+        st.markdown(f"- {text} [https://doi.org/{doi}](https://doi.org/{doi.replace('(', '%28').replace(')', '%29')}) "
+                    f"*Used for: {use}.*")
+    st.markdown("**Data and software sources**")
+    for text, url, use in WEB_SOURCES:
+        st.markdown(f"- {text} [{url}]({url}) *Used for: {use}.*")
+
+
 def page_about():
     st.subheader("About and methods")
-    st.markdown("""
+    st.markdown(f"""
 **What the app shows**
 
 - **Green cover**: share of land covered by any green vegetation (trees, shrubs, grass), from the drone images
@@ -734,8 +865,15 @@ def page_about():
 **Data**: drone orthomosaics (RGB, 2-4 cm) from the project's Google Drive folder, processed automatically
 when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Computer.
 
+**Settings fixed in the app**: tree confidence {MIN_SCORE}; open ground = less than {OPEN_MAX_PCT}% green;
+{WATER_BUFFER_M} m from water; half a spacing from existing plants; {REPLACEMENTS:.0%} extra seedlings;
+temporary {BLOCK_M} m blocks until the department's zones are added. The green threshold (Excess Green above 0.05)
+and the seedling size and shape limits were set by visual checks on these flights; they are not taken from the
+references below and should be checked against field counts.
+
 **Credit**: app design and approach adapted from ForestSight.
 """)
+    references_block()
     rows = [site.summaries[f] for f in flights]
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
@@ -743,6 +881,8 @@ when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Compute
 {
     "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and young plants": page_trees,
     "Management zones": page_zones, "Planting planner": page_planner, "Satellite trend": page_satellite,
-    "About and methods": page_about,
+    "Add a site": page_add_site, "About and methods": page_about,
 }[page]()
+st.markdown('<div class="pm-foot">PlantMore · drone imagery analysed with open methods (see About and methods for '
+            'references) · counts are estimates until checked against field plots.</div>', unsafe_allow_html=True)
 release_memory()
