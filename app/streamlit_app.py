@@ -25,6 +25,25 @@ import plotly.graph_objects as go  # noqa: E402
 import streamlit as st  # noqa: E402
 from streamlit_folium import st_folium  # noqa: E402
 
+def _fresh_plantmore():
+    """Reload the plantmore package when its files changed since it was imported.
+
+    Streamlit only reloads the app script on a redeploy; modules in src/ would otherwise stay
+    in memory in their old version, so new app code could call functions they do not have yet.
+    """
+    src = ROOT / "src" / "plantmore"
+    stamp = tuple(sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in src.glob("*.py")))
+    previous = getattr(sys, "_plantmore_stamp", None)
+    if previous is not None and previous != stamp:
+        for m in [m for m in sys.modules if m == "plantmore" or m.startswith("plantmore.")]:
+            del sys.modules[m]
+        st.cache_data.clear()
+        st.cache_resource.clear()
+    sys._plantmore_stamp = stamp
+
+
+_fresh_plantmore()
+
 from plantmore import planner, render  # noqa: E402
 from plantmore import site as S  # noqa: E402
 from plantmore.aoi import load_boundary  # noqa: E402

@@ -17,3 +17,4 @@ results/
 gdrive*.json
 .env
 .streamlit/secrets.toml
+lightning_logs/

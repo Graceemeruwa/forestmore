@@ -127,3 +127,34 @@ def test_satellite_seasonal_table(at):
         pytest.skip("no satellite series")
     cmp = at.dataframe[0].value
     assert "Satellite NDVI (within 45 days)" in cmp.columns and len(cmp) >= 1
+
+
+def test_stale_helper_modules_are_reloaded():
+    """Streamlit Cloud keeps src/ modules in memory across a redeploy. Simulate an old
+    plantmore.site without the newer functions and check the app reloads it."""
+    import sys
+    import types
+
+    import plantmore.site as real_site
+
+    at0 = AppTest.from_file(APP, default_timeout=180)
+    at0.run()
+    assert not at0.exception
+    stale = types.ModuleType("plantmore.site")
+    for name in dir(real_site):
+        if name not in ("combine_plants", "disks", "near_points"):
+            setattr(stale, name, getattr(real_site, name))
+    saved = {m: mod for m, mod in sys.modules.items() if m == "plantmore" or m.startswith("plantmore.")}
+    saved_stamp = sys._plantmore_stamp
+    try:
+        sys.modules["plantmore.site"] = stale
+        sys._plantmore_stamp = ("pretend-old-version",)
+        at1 = AppTest.from_file(APP, default_timeout=180)
+        at1.run()
+        assert not at1.exception, [e.value for e in at1.exception]
+        assert hasattr(sys.modules["plantmore.site"], "combine_plants")
+    finally:
+        for m in [m for m in sys.modules if m == "plantmore" or m.startswith("plantmore.")]:
+            del sys.modules[m]
+        sys.modules.update(saved)
+        sys._plantmore_stamp = saved_stamp
