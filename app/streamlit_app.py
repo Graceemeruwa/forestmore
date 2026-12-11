@@ -106,6 +106,8 @@ def overlay(kind: str, key: tuple, _site, _array=None):
         out = render.mask_overlay(_site.water, _site.grid, render.WATER)
     elif kind == "plantable":
         out = render.mask_overlay(_array, _site.grid, render.PLANTABLE)
+    elif kind == "plants":
+        out = render.classes_overlay(_array, _site.grid, {1: (255, 230, 0, 230), 2: (255, 79, 216, 230)})
     elif kind == "change":
         out = render.classes_overlay(_array, _site.grid, {1: render.GAIN, 2: render.LOSS})
     else:
@@ -329,6 +331,27 @@ def plantable_overlay(open_max=30, buffer_m=15, plant_gap_m=1.5):
                    site, plantable_now(open_max, buffer_m, plant_gap_m=plant_gap_m))
 
 
+def plants_overlay(flight):
+    """Larger trees (yellow) and young plants (pink) painted at crown size as one image layer."""
+    big, young = plants_for(flight)
+    n = (0 if big is None else len(big)) + (0 if young is None else len(young))
+    if n == 0:
+        return None, 0
+    arr = np.zeros(site.grid.shape, "uint8")
+    if big is not None and len(big):
+        S.disks(big[["x", "y"]].to_numpy(), (big["crown_w_m"] + big["crown_h_m"]).to_numpy() / 4, site.grid, arr, 1)
+    if young is not None and len(young):
+        S.disks(young[["x", "y"]].to_numpy(), np.maximum(young["crown_diameter_m"].to_numpy() / 2, 0.5),
+                site.grid, arr, 2)
+    return overlay("plants", (flight, site_key, boundary_name, min_score), site, arr), n
+
+
+def add_plants(m, flight, show=False):
+    ov, n = plants_overlay(flight)
+    if ov is not None:
+        add_overlay(m, ov, f"Trees (yellow) and young plants (pink): {n:,}", show=show)
+
+
 def latest_wet():
     wet = [f for f in flights if S.season(f) == "wet"]
     return wet[-1] if wet else None
@@ -346,7 +369,7 @@ def kpis():
     total = None if n_big is None and n_young is None else (n_big or 0) + (n_young or 0)
     wet = latest_wet()
     dry_s = S.site_summary(site, dry_flight)
-    c = st.columns(6)
+    c = st.columns(3) + st.columns(3)
     c[0].metric("Trees and young plants", "pending" if total is None else f"{total:,}",
                 help=f"From the {label(dry_flight)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
                      "trees and seedlings. Uncalibrated estimate; see the Trees and young plants page.")
@@ -375,11 +398,7 @@ def map_tabs():
             add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
             add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
             add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
-            big, young = plants_for(f)
-            if big is not None:
-                add_trees(m, big, show=False)
-            if young is not None:
-                add_young(m, young, show=False)
+            add_plants(m, f)
             add_boundary(m, boundary_gdf)
             show_map(m, key=f"{key}-{page}")
     with t3:
@@ -466,11 +485,7 @@ def page_map():
     add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
     add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
     add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
-    big, young = plants_for(f)
-    if big is not None:
-        add_trees(m, big, show=False)
-    if young is not None:
-        add_young(m, young, show=False)
+    add_plants(m, f)
     add_boundary(m, boundary_gdf)
     show_map(m, key="map-full", height=640)
     st.caption("Use the layer list (top right) to switch layers on and off.")
@@ -507,12 +522,13 @@ def page_trees():
     c[3].metric("Per hectare of land", f"{total / land_ha:.0f}" if land_ha else "-")
     m = base_map(site, 560)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
-    add_trees(m, big, show=True)
-    add_young(m, young, show=True)
+    add_plants(m, f, show=True)
+    add_trees(m, big, show=False)
     add_boundary(m, boundary_gdf)
     show_map(m, key="trees-map", height=560)
-    st.caption("Yellow circles = larger trees; pink circles = young trees and seedlings. Circles are drawn at the "
-               "measured crown size. Zoom in to see individual plants.")
+    st.caption("Yellow = larger trees, pink = young trees and seedlings, drawn at their crown size. Zoom in to see "
+               "individual plants. Turn on 'Larger trees' in the layer list to hover over a tree for its details; "
+               "every plant's position is in the table below.")
     table = pd.concat([
         pd.DataFrame({"Type": "Larger tree", "Latitude": big["lat"], "Longitude": big["lon"],
                       "Crown across, east-west (m)": big["crown_w_m"], "Crown across, north-south (m)": big["crown_h_m"],
@@ -614,11 +630,7 @@ def page_planner():
     m = base_map(site, 460)
     add_overlay(m, get_rgb_overlay(site_key, dry_flight, site, f"{site_key}-{dry_flight}-{boundary_name}"), "Drone image")
     add_overlay(m, plantable_overlay(open_max, buffer_m, gap), "Plantable ground")
-    big, young = plants_for(dry_flight)
-    if big is not None:
-        add_trees(m, big, show=False)
-    if young is not None:
-        add_young(m, young, show=False)
+    add_plants(m, dry_flight)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="planner-map", height=460)
     st.dataframe(tab, hide_index=True, use_container_width=True)
@@ -654,18 +666,22 @@ def page_satellite():
 
     st.markdown("**Same season, year by year**")
     sea = seasonal(df)
+    sea = sea.assign(season=sea["season"].map({"wet": "Rainy season (Apr-Oct)", "dry": "Dry season (Nov-Mar)"}))
     fig2 = px.bar(sea, x="year", y="ndvi", color="season", barmode="group", text="ndvi",
-                  color_discrete_map={"dry": "#c8a165", "wet": "#2e8b57"},
-                  labels={"ndvi": "Median NDVI", "year": "Year", "season": "Season"},
+                  color_discrete_map={"Dry season (Nov-Mar)": "#c8a165", "Rainy season (Apr-Oct)": "#2e8b57"},
+                  category_orders={"season": ["Rainy season (Apr-Oct)", "Dry season (Nov-Mar)"]},
+                  labels={"ndvi": "Median NDVI", "year": "Year", "season": "", "n_dates": "Clear dates"},
                   hover_data={"n_dates": True})
+    fig2.update_xaxes(dtick=1)
     fig2.update_traces(texttemplate="%{text:.2f}", textposition="outside")
     fig2.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), yaxis_range=[0, 1],
                        legend=dict(orientation="h", y=-0.2))
     st.plotly_chart(fig2, use_container_width=True)
-    st.caption("NDVI swings every year between the dry season (Nov-Mar, low) and the rains (Apr-Oct, high), which "
+    st.caption("NDVI swings every year between the rains (Apr-Oct, high) and the dry season (Nov-Mar, low), which "
                "is why the line above looks erratic. Comparing the same season each year shows the real trend. "
-               "Dry season is counted with the year it ends in. Few cloud-free scenes exist in the rains, so wet "
-               "bars rest on fewer dates (hover to see how many).")
+               "Each year shows its rainy season, then the dry season that follows (Nov of that year to Mar of the "
+               "next). Few cloud-free scenes exist in the rains, so those bars rest on fewer dates (hover to see "
+               "how many). The latest dry season is still in progress.")
 
     st.markdown("**Satellite and drone at the drone flight dates**")
     rows = []

@@ -145,8 +145,10 @@ def test_clean_drops_haze():
 def test_seasonal_groups_dry_season_across_new_year():
     d = pd.DataFrame({"date": ["2023-11-10", "2024-01-15", "2024-03-01", "2024-06-01", "2024-12-05"],
                       "ndvi": [0.4, 0.6, 0.5, 0.8, 0.7]})
-    s = s2.seasonal(d).set_index(["year", "season"])
-    assert s.loc[(2024, "dry"), "ndvi"] == 0.5 and s.loc[(2024, "dry"), "n_dates"] == 3
+    out = s2.seasonal(d)
+    s = out.set_index(["year", "season"])
+    assert s.loc[(2023, "dry"), "ndvi"] == 0.5 and s.loc[(2023, "dry"), "n_dates"] == 3  # Nov 2023-Mar 2024
     assert s.loc[(2024, "wet"), "ndvi"] == 0.8
-    assert s.loc[(2025, "dry"), "ndvi"] == 0.7
+    assert s.loc[(2024, "dry"), "ndvi"] == 0.7
+    assert out["season"].tolist() == ["dry", "wet", "dry"]                                 # wet before dry each year
     assert len(s2.seasonal(None)) == 0

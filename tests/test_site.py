@@ -168,3 +168,12 @@ def test_plantable_exclude_mask():
     ex = np.zeros((20, 20), bool); ex[:, :10] = True
     p = S.plantable_area(cover, water, inside, 1.0, water_buffer_m=0, min_patch_m2=0, exclude=ex)
     assert not p[:, :10].any() and p[:, 10:].all()
+
+
+def test_disks_paint_codes_and_clip_at_edges():
+    g = S.Grid(from_origin(X0, Y0, 0.5, 0.5), (20, 20), "EPSG:32631", 0.5)
+    m = S.disks([(X0 + 5.25, Y0 - 5.25)], 1.0, g)                 # centre cell (10, 10), radius 2 cells
+    assert m[10, 10] == 1 and m[10, 12] == 1 and m[10, 13] == 0 and m.sum() == 13
+    m = S.disks([(X0 + 0.25, Y0 - 0.25)], [1.0], g, out=m, code=2)  # corner, clipped
+    assert m[0, 0] == 2 and m[10, 10] == 1
+    assert S.disks([], 1.0, g).sum() == 0

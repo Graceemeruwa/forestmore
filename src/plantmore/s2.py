@@ -92,8 +92,8 @@ def monthly(df):
 def seasonal(df):
     """Median NDVI per season and year, so like is compared with like.
 
-    Dry season = Nov-Mar, counted with the year it ends in (Nov-Dec 2023 + Jan-Mar 2024 -> 2024).
-    Wet season = Apr-Oct.
+    Each year runs rains first, then the dry season that follows:
+    wet season = Apr-Oct of year Y; dry season = Nov of Y to Mar of Y+1, counted as year Y.
     """
     import pandas as pd
 
@@ -104,8 +104,11 @@ def seasonal(df):
     dt = pd.to_datetime(d["date"])
     m = dt.dt.month
     d["season"] = np.where(m.isin([11, 12, 1, 2, 3]), "dry", "wet")
-    d["year"] = np.where(m >= 11, dt.dt.year + 1, dt.dt.year)
+    d["year"] = np.where(m <= 3, dt.dt.year - 1, dt.dt.year)
     g = d.groupby(["year", "season"]).agg(ndvi=("ndvi", "median"), n_dates=("ndvi", "size")).reset_index()
+    g["season"] = pd.Categorical(g["season"], ["wet", "dry"])
+    g = g.sort_values(["year", "season"]).reset_index(drop=True)
+    g["season"] = g["season"].astype(str)
     g["ndvi"] = g["ndvi"].round(3)
     return g[cols]
 

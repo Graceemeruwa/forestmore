@@ -177,6 +177,26 @@ def near_points(xy, grid: "Grid", radius_m: float) -> np.ndarray:
     return ndi.distance_transform_edt(~mask) * grid.res <= radius_m
 
 
+def disks(xy, radii_m, grid: "Grid", out: np.ndarray | None = None, code: int = 1) -> np.ndarray:
+    """Paint a filled disk of the given radius around each point (uint8 codes; later calls overwrite)."""
+    out = np.zeros(grid.shape, "uint8") if out is None else out
+    if xy is None or len(xy) == 0:
+        return out
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    radii = np.broadcast_to(np.asarray(radii_m, float), (len(xy),))
+    rows, cols = _xy_to_rc(xy, grid)
+    h, w = grid.shape
+    for r, c, rad in zip(rows, cols, radii):
+        k = max(0, int(np.ceil(rad / grid.res)))
+        r0, r1, c0, c1 = max(0, r - k), min(h, r + k + 1), max(0, c - k), min(w, c + k + 1)
+        if r0 >= r1 or c0 >= c1:
+            continue
+        yy, xx = np.ogrid[r0:r1, c0:c1]
+        disk = (yy - r) ** 2 + (xx - c) ** 2 <= max(k, 0.5) ** 2
+        out[r0:r1, c0:c1][disk] = code
+    return out
+
+
 def combine_plants(trees_xy, trees_radius, young_xy, min_sep_m: float = 1.0):
     """Young plants that are not already part of a detected larger tree crown.
 
