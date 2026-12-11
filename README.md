@@ -14,12 +14,14 @@ First site: Awba Dam replanting area, University of Ibadan, Oyo State, Nigeria
 | Green cover | Excess Green index on 10 cm imagery | Any green vegetation; water excluded |
 | Greenness score | Median Excess Green of the land | RGB camera: relative score, not NDVI |
 | Water | Grey, smooth areas agreed across flights | |
-| Tree count | DeepForest crown detector on 10 cm imagery | Reliable in dry-season flights; uncalibrated |
+| Larger trees | DeepForest crown detector on 10 cm imagery, with a 0-1 confidence score | Dry-season flights; uncalibrated |
+| Young trees and seedlings | Small, round, strongly green crowns (0.45-2.3 m) on the 3 cm image | Dry-season flights; weeds of similar shape can be counted |
+| Plant positions | Latitude, longitude and crown width (east-west, north-south) per plant | Crown width, not height |
 | Change | Cells that became green / lost green between two flights | Compare same-season flights |
-| Plantable ground | Open ground in a dry-season flight, away from water | Roads and paths not yet separated |
+| Plantable ground | Open ground in a dry-season flight, away from water and existing plants | Roads and paths not yet separated |
 | Seedlings | 10,000 / s² per ha (square), 10,000 / (0.866 s²) (triangular), plus replacements | |
-| Zones | Regular blocks or an uploaded zone map | Per-zone table and download |
-| Satellite trend | Sentinel-2 NDVI (10 m), weekly | Microsoft Planetary Computer, no account needed |
+| Zones | The department's zone map (upload), or temporary blocks until it is added | Per-zone table and download |
+| Satellite trend | Sentinel-2 NDVI (10 m), weekly, with same-season comparison by year | Microsoft Planetary Computer, no account needed |
 
 ## How it runs
 
@@ -63,6 +65,7 @@ No secrets are needed: Drive (public link) and Sentinel-2 need no credentials.
 ```
 pip install -e ".[geo,trees,satellite,drive]"
 plantmore process ortho.tif --name 2022-11 --out results/awba --write-rgb
+plantmore seedlings ortho.tif --out results/awba/2022-11/seedlings.csv
 plantmore trees results/awba/2022-11/rgb_work.tif --out results/awba/2022-11/trees.csv
 plantmore boundary results/awba --out results/awba/site_boundary.geojson
 plantmore s2 --boundary results/awba/site_boundary.geojson --out results/awba/s2_ndvi.csv
@@ -88,7 +91,8 @@ tests/           unit and end-to-end tests
 ## Known limits
 
 - RGB camera: no NDVI from the drone; greenness is relative.
-- Tree counts are uncalibrated until compared with hand-counted plots; wet-season counts are not reliable.
+- Tree and seedling counts are uncalibrated until compared with hand-counted plots; wet-season counts are not reliable.
+- Species are not identified: an RGB camera cannot separate species reliably without labelled field examples.
 - Plantable ground does not yet exclude roads, paths, buildings or very recent planting rows.
 - No elevation models, so no tree heights or slope rules.
 

@@ -38,7 +38,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         "exg_median": "Greenness score"}
-PAGES = ["Overview", "Map", "Change analysis", "Number of trees", "Management zones",
+PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
          "Planting planner", "Satellite trend", "About and methods"]
 
 st.set_page_config(page_title="PlantMore", page_icon="🌱", layout="wide")
@@ -121,6 +121,12 @@ def get_trees(site_key: str, flight: str) -> pd.DataFrame | None:
 
 
 @st.cache_data(show_spinner=False)
+def get_young(site_key: str, flight: str) -> pd.DataFrame | None:
+    p = RESULTS / site_key / flight / "seedlings.csv"
+    return pd.read_csv(p) if p.exists() else None
+
+
+@st.cache_data(show_spinner=False)
 def get_s2(site_key: str) -> pd.DataFrame | None:
     p = RESULTS / site_key / "s2_ndvi.csv"
     if not p.exists():
@@ -172,12 +178,22 @@ def add_boundary(m, site_boundary, zones=None):
 
 
 def add_trees(m, trees: pd.DataFrame, show=True, limit=6000):
-    fg = folium.FeatureGroup(name=f"Detected trees ({len(trees):,})", show=show)
+    fg = folium.FeatureGroup(name=f"Larger trees ({len(trees):,})", show=show)
     t = trees.nlargest(limit, "score") if len(trees) > limit else trees
     for r in t.itertuples():
         folium.Circle([r.lat, r.lon], radius=max(0.3, (r.crown_w_m + r.crown_h_m) / 4), weight=1.5,
                       color="#ffe600", fill=True, fill_opacity=0.25,
-                      tooltip=f"score {r.score:.2f}, crown {r.crown_w_m:.1f} m").add_to(fg)
+                      tooltip=f"larger tree, confidence {r.score:.2f}, crown {r.crown_w_m:.1f} x {r.crown_h_m:.1f} m").add_to(fg)
+    fg.add_to(m)
+
+
+def add_young(m, young: pd.DataFrame, show=True, limit=15000):
+    fg = folium.FeatureGroup(name=f"Young trees and seedlings ({len(young):,})", show=show)
+    t = young.nlargest(limit, "crown_area_m2") if len(young) > limit else young
+    for r in t.itertuples():
+        folium.Circle([r.lat, r.lon], radius=max(0.25, r.crown_diameter_m / 2), weight=1.5, color="#ff4fd8",
+                      fill=True, fill_opacity=0.3,
+                      tooltip=f"young plant, crown about {r.crown_diameter_m:.1f} m across").add_to(fg)
     fg.add_to(m)
 
 
@@ -247,8 +263,9 @@ with st.sidebar:
     st.markdown("**Select years**")
     flight_a = st.selectbox("Flight", flights, index=len(flights) - 1, format_func=label, key="fa")
     flight_b = st.selectbox("Compare with", flights, index=0, format_func=label, key="fb")
-    min_score = st.slider("Tree detection confidence", 0.1, 0.9, 0.3, 0.05,
-                          help="Higher = fewer, more certain trees.")
+    min_score = st.slider("Confidence for larger trees", 0.1, 0.9, 0.3, 0.05,
+                          help="How sure the tree detector must be (0-1) before a crown is counted. Higher = fewer, "
+                               "more certain trees. Not an accuracy percentage.")
     if up is not None:
         st.success("Using uploaded boundary")
 
@@ -260,29 +277,61 @@ st.markdown(f'<p class="pm-sub">{SITE_NAMES.get(site_key, site_key)} · {summ_a[
             f'{len(flights)} drone flights</p>', unsafe_allow_html=True)
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
-def _plantable(key: tuple, _site, dry: str, open_max, buffer_m, min_patch):
-    out = S.plantable_area(_site.cover[dry], _site.water, _site.inside, _site.grid.res,
-                           open_max_pct=open_max, water_buffer_m=buffer_m, min_patch_m2=min_patch)
-    release_memory()
-    return out
-
-
-def plantable_now(open_max=30, buffer_m=15, min_patch=100):
-    return _plantable((site_key, boundary_name, dry_flight, open_max, buffer_m, min_patch), site, dry_flight,
-                      open_max, buffer_m, min_patch)
-
-
-def plantable_overlay(open_max=30, buffer_m=15):
-    return overlay("plantable", (site_key, boundary_name, dry_flight, open_max, buffer_m), site,
-                   plantable_now(open_max, buffer_m))
-
-
 def tree_count_for(flight):
     t = get_trees(site_key, flight)
     if t is None:
         return None
     return trees_inside(t, site, min_score)
+
+
+def young_for(flight, big: pd.DataFrame | None):
+    """Young plants inside the site, minus those that are part of a detected larger crown."""
+    y = get_young(site_key, flight)
+    if y is None:
+        return None
+    y = trees_inside(y.assign(score=1.0), site, 0.0).drop(columns="score")
+    if big is not None and len(big) and len(y):
+        keep = S.combine_plants(big[["x", "y"]].to_numpy(), (big["crown_w_m"] + big["crown_h_m"]).to_numpy() / 4,
+                                y[["x", "y"]].to_numpy())
+        y = y[keep]
+    return y
+
+
+def plants_for(flight):
+    """(larger trees, young plants) for a flight; either can be None when not processed yet."""
+    big = tree_count_for(flight)
+    return big, young_for(flight, big)
+
+
+def all_plant_xy(flight):
+    big, young = plants_for(flight)
+    parts = [d[["x", "y"]].to_numpy() for d in (big, young) if d is not None and len(d)]
+    return np.vstack(parts) if parts else np.zeros((0, 2))
+
+
+@st.cache_data(show_spinner=False, max_entries=12)
+def _plantable(key: tuple, _site, dry: str, open_max, buffer_m, min_patch, plant_gap_m, _xy):
+    exclude = S.near_points(_xy, _site.grid, plant_gap_m)
+    out = S.plantable_area(_site.cover[dry], _site.water, _site.inside, _site.grid.res,
+                           open_max_pct=open_max, water_buffer_m=buffer_m, min_patch_m2=min_patch,
+                           exclude=exclude)
+    release_memory()
+    return out
+
+
+def plantable_now(open_max=30, buffer_m=15, min_patch=100, plant_gap_m=1.5):
+    return _plantable((site_key, boundary_name, dry_flight, open_max, buffer_m, min_patch, plant_gap_m, min_score),
+                      site, dry_flight, open_max, buffer_m, min_patch, plant_gap_m, all_plant_xy(dry_flight))
+
+
+def plantable_overlay(open_max=30, buffer_m=15, plant_gap_m=1.5):
+    return overlay("plantable", (site_key, boundary_name, dry_flight, open_max, buffer_m, plant_gap_m, min_score),
+                   site, plantable_now(open_max, buffer_m, plant_gap_m=plant_gap_m))
+
+
+def latest_wet():
+    wet = [f for f in flights if S.season(f) == "wet"]
+    return wet[-1] if wet else None
 
 
 # ------------------------------------------------------------------ pages
@@ -291,17 +340,31 @@ def kpis():
     plant = plantable_now()
     plant_ha = float(plant.sum() * site.grid.cell_ha)
     seedlings = planner.seedlings_needed(plant_ha, 3.0, "square", 0.15)["total"]
-    tc = tree_count_for(dry_flight)
-    c = st.columns(5)
-    c[0].metric("Tree count", "pending" if tc is None else f"{len(tc):,}",
-                help=f"Trees and shrubs detected in the {label(dry_flight)} flight at confidence ≥ {min_score}. "
-                     "Uncalibrated estimate.")
-    c[1].metric("Greenness score", f"{summ_a['exg_median']:.2f}" if summ_a["exg_median"] is not None else "-",
-                help="Median Excess Green index of land in the selected flight. RGB greenness, not NDVI.")
-    c[2].metric("Green cover", f"{summ_a['green_cover_pct_of_land']}%",
-                help="Share of land (water excluded) covered by green vegetation in the selected flight.")
-    c[3].metric("Plantable area", f"{plant_ha:.1f} ha", help=f"Open ground in the {label(dry_flight)} flight.")
-    c[4].metric("Seedlings needed", f"{seedlings:,}", help="At 3 x 3 m spacing plus 15% for replacements.")
+    big, young = plants_for(dry_flight)
+    n_big = None if big is None else len(big)
+    n_young = None if young is None else len(young)
+    total = None if n_big is None and n_young is None else (n_big or 0) + (n_young or 0)
+    wet = latest_wet()
+    dry_s = S.site_summary(site, dry_flight)
+    c = st.columns(6)
+    c[0].metric("Trees and young plants", "pending" if total is None else f"{total:,}",
+                help=f"From the {label(dry_flight)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
+                     "trees and seedlings. Uncalibrated estimate; see the Trees and young plants page.")
+    c[1].metric("Green cover, dry season", f"{dry_s['green_cover_pct_of_land']}%" if has_dry else "-",
+                help=f"Share of land (water excluded) that is green in the {label(dry_flight)} flight. "
+                     "In the dry season grass is brown, so this is mostly trees and shrubs.")
+    c[2].metric("Green cover, wet season",
+                f"{S.site_summary(site, wet)['green_cover_pct_of_land']}%" if wet else "-",
+                help=(f"Share of land that is green in the {label(wet)} flight. In the rains grass is green too."
+                      if wet else "No wet-season flight yet."))
+    c[3].metric("Greenness score", f"{summ_a['exg_median']:.2f}" if summ_a["exg_median"] is not None else "-",
+                help=f"Median Excess Green index of land in the {label(flight_a)} flight. Relative greenness from an "
+                     "ordinary colour camera, not NDVI.")
+    c[4].metric("Plantable area", f"{plant_ha:.1f} ha",
+                help=f"Open ground in the {label(dry_flight)} flight, away from water and at least 1.5 m from any "
+                     "detected tree or seedling.")
+    c[5].metric("Seedlings needed", f"{seedlings:,}", help="To fill the plantable area at 3 x 3 m spacing, plus "
+                "15% to replace seedlings that die. Change this in the Planting planner.")
 
 
 def map_tabs():
@@ -312,9 +375,11 @@ def map_tabs():
             add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
             add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
             add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
-            tc = tree_count_for(f)
-            if tc is not None:
-                add_trees(m, tc, show=False)
+            big, young = plants_for(f)
+            if big is not None:
+                add_trees(m, big, show=False)
+            if young is not None:
+                add_young(m, young, show=False)
             add_boundary(m, boundary_gdf)
             show_map(m, key=f"{key}-{page}")
     with t3:
@@ -401,9 +466,11 @@ def page_map():
     add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
     add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
     add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
-    tc = tree_count_for(f)
-    if tc is not None:
-        add_trees(m, tc, show=False)
+    big, young = plants_for(f)
+    if big is not None:
+        add_trees(m, big, show=False)
+    if young is not None:
+        add_young(m, young, show=False)
     add_boundary(m, boundary_gdf)
     show_map(m, key="map-full", height=640)
     st.caption("Use the layer list (top right) to switch layers on and off.")
@@ -419,63 +486,102 @@ def page_change():
 
 
 def page_trees():
-    st.subheader("Number of trees")
-    f = st.selectbox("Flight for tree count", flights, index=flights.index(dry_flight), format_func=label)
-    t = tree_count_for(f)
-    if t is None:
+    st.subheader("Trees and young plants")
+    f = st.selectbox("Flight", flights, index=flights.index(dry_flight), format_func=label)
+    big, young = plants_for(f)
+    if big is None and young is None:
         st.info("Tree detection has not run for this flight yet.")
         return
     if S.season(f) == "wet":
-        st.warning("Wet-season flight: green undergrowth looks like tree crowns, so this count is not reliable. "
-                   "Use a dry-season flight for tree counts.")
+        st.warning("Wet-season flight: everything is green, so young plants merge with the grass and green "
+                   "undergrowth looks like tree crowns. Use a dry-season flight for counts.")
+    big = big if big is not None else pd.DataFrame(columns=["x", "y", "lon", "lat", "score", "crown_w_m", "crown_h_m"])
+    young = young if young is not None else pd.DataFrame(columns=["x", "y", "lon", "lat", "crown_diameter_m"])
     land_ha = S.site_summary(site, f)["land_ha"]
+    total = len(big) + len(young)
     c = st.columns(4)
-    c[0].metric("Trees detected", f"{len(t):,}")
-    c[1].metric("Trees per ha (land)", f"{len(t) / land_ha:.0f}" if land_ha else "-")
-    c[2].metric("Median crown width", f"{t['crown_w_m'].median():.1f} m" if len(t) else "-")
-    c[3].metric("Confidence threshold", f"{min_score:.2f}")
+    c[0].metric("Larger trees", f"{len(big):,}", help="Crowns found by the tree detector (mostly over 1.5 m across).")
+    c[1].metric("Young trees and seedlings", f"{len(young):,}" if get_young(site_key, f) is not None else "pending",
+                help="Small, round, strongly green crowns about 0.45-2.3 m across, found on the full-detail image.")
+    c[2].metric("Total", f"{total:,}")
+    c[3].metric("Per hectare of land", f"{total / land_ha:.0f}" if land_ha else "-")
     m = base_map(site, 560)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
-    add_trees(m, t, show=True)
+    add_trees(m, big, show=True)
+    add_young(m, young, show=True)
     add_boundary(m, boundary_gdf)
     show_map(m, key="trees-map", height=560)
-    if len(t):
-        fig = px.histogram(t, x="crown_w_m", nbins=30, title="Crown width",
-                           labels={"crown_w_m": "Crown width (m)"})
-        fig.update_traces(marker_color="#2e8b57")
-        fig.update_yaxes(title_text="Number of trees")
-        fig.update_layout(height=260, margin=dict(l=10, r=10, t=30, b=10))
+    st.caption("Yellow circles = larger trees; pink circles = young trees and seedlings. Circles are drawn at the "
+               "measured crown size. Zoom in to see individual plants.")
+    table = pd.concat([
+        pd.DataFrame({"Type": "Larger tree", "Latitude": big["lat"], "Longitude": big["lon"],
+                      "Crown across, east-west (m)": big["crown_w_m"], "Crown across, north-south (m)": big["crown_h_m"],
+                      "Confidence": big["score"]}),
+        pd.DataFrame({"Type": "Young tree or seedling", "Latitude": young["lat"], "Longitude": young["lon"],
+                      "Crown across, east-west (m)": young["crown_diameter_m"],
+                      "Crown across, north-south (m)": young["crown_diameter_m"], "Confidence": np.nan}),
+    ], ignore_index=True)
+    st.dataframe(table, hide_index=True, use_container_width=True, height=280)
+    st.download_button("Download all plants with latitude and longitude (CSV)", table.to_csv(index=False),
+                       f"plants_{site_key}_{f}.csv", "text/csv")
+    if len(table):
+        fig = px.histogram(table, x="Crown across, east-west (m)", color="Type", nbins=40, title="Crown size",
+                           color_discrete_map={"Larger tree": "#d4b800", "Young tree or seedling": "#e040c0"})
+        fig.update_yaxes(title_text="Number of plants")
+        fig.update_layout(height=280, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=-0.3))
         st.plotly_chart(fig, use_container_width=True)
-    st.download_button("Download tree list (CSV)", t.to_csv(index=False), f"trees_{site_key}_{f}.csv", "text/csv")
-    st.caption("Detected with DeepForest (pre-trained tree crown model) on 10 cm imagery. Counts are uncalibrated "
-               "until checked against hand-counted plots; very small seedlings are often missed.")
+    with st.expander("What do confidence and crown size mean?"):
+        st.markdown(f"""
+- **Confidence** (larger trees only) is how sure the tree detector is that a box is a tree crown, from 0 to 1.
+  It is not an accuracy percentage. The slider in the sidebar ({min_score:.2f} now) hides detections below it:
+  a higher value gives fewer but more certain trees.
+- **Crown size** is the width of the crown seen from above, measured east-west and north-south. It is not the
+  tree's height: height needs elevation data (a surface model), which these flights do not have.
+- **Young trees and seedlings** are found separately on the full-detail (3 cm) image as small, round, strongly
+  green crowns on open ground. Weeds of the same size and shape can be counted, and plants touching larger
+  bushes are missed. Plants already counted as larger trees are not counted again.
+- Counts are estimates until compared with hand counts in a few sample plots.
+""")
 
 
 def page_zones():
     st.subheader("Management zones")
-    c = st.columns([1, 2])
-    size = c[0].select_slider("Block size", options=[50, 100, 200], value=100, format_func=lambda v: f"{v} m")
-    zf = c[1].file_uploader("Or upload a zone map (zipped shapefile, GeoJSON, KML)", type=["zip", "geojson", "json", "kml", "gpkg"])
+    zf = st.file_uploader("Upload the department's zone map (zipped shapefile, GeoJSON or KML)",
+                          type=["zip", "geojson", "json", "kml", "gpkg"])
+    if zf is None:
+        st.info("The department's official management zones have not been added yet. Until then the site is "
+                "split into temporary square blocks so the figures can be read by area. These blocks are not "
+                "the department's zones.")
+        size = st.select_slider("Temporary block size", options=[50, 100, 200], value=100,
+                                format_func=lambda v: f"{v} m")
+    else:
+        size = 100
     zones = zones_for(site, size, zf)
     zid = S.zone_raster(zones, site.grid)
     plant = plantable_now()
-    t = get_trees(site_key, dry_flight)
-    txy = trees_inside(t, site, min_score)[["x", "y"]].to_numpy() if t is not None else None
+    txy = all_plant_xy(dry_flight)
     tab = S.zone_table(zones, zid, site.grid, site.cover[flight_a], site.water, plant,
-                       planner.seedlings_per_ha(3.0), 0.15, trees_xy=txy)
+                       planner.seedlings_per_ha(3.0), 0.15, trees_xy=txy if len(txy) else None)
     m = base_map(site, 480)
     add_overlay(m, get_rgb_overlay(site_key, flight_a, site, f"{site_key}-{flight_a}-{boundary_name}"), "Drone image")
     add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="zones-map", height=480)
     st.dataframe(tab.rename(columns=NICE), hide_index=True, use_container_width=True)
-    st.caption(f"Green cover from {label(flight_a)}; plantable ground and trees from {label(dry_flight)}; "
-               "seedlings at 3 x 3 m plus 15%. Change spacing in the Planting planner.")
+    st.caption(f"Green cover from {label(flight_a)}; plantable ground, trees and young plants from "
+               f"{label(dry_flight)}; seedlings at 3 x 3 m plus 15%. Change spacing in the Planting planner. "
+               + ("Zones: uploaded map." if zf is not None else "Zones: temporary blocks, not official."))
     st.download_button("Download zone table (CSV)", tab.rename(columns=NICE).to_csv(index=False), f"zones_{site_key}.csv", "text/csv")
 
 
 def page_planner():
     st.subheader("Planting planner")
+    st.info("**What this page does.** It finds open ground where new trees could still go, and works out how many "
+            "seedlings that needs. 1) It takes the latest dry-season flight, when grass is brown and open ground "
+            "is easy to see. 2) It removes water plus a safety strip, and the ground around every tree and seedling "
+            "already detected. 3) It multiplies the remaining area by the planting density for your spacing "
+            "(3 x 3 m = 1,111 per hectare) and adds extra to replace seedlings that die. "
+            "Example: 2 ha at 3 x 3 m = 2,222 seedlings, plus 15% = 2,556 to order.")
     if not has_dry:
         st.warning("No dry-season flight yet: grass is green in the wet season, so open ground is underestimated.")
     c = st.columns(4)
@@ -483,12 +589,16 @@ def page_planner():
     spacing = c[1].number_input("Spacing (m)", 1.0, 10.0, 3.0, 0.5)
     layout = c[2].selectbox("Layout", ["square", "triangular"])
     allowance = c[3].slider("Extra for replacements", 0, 30, 15, 1, format="%d%%") / 100
-    c2 = st.columns(3)
+    c2 = st.columns(4)
     open_max = c2[0].slider("Open ground = green below", 10, 60, 30, 5, format="%d%%",
                             help="A 0.5 m cell is open ground when less than this share of it is green.")
     buffer_m = c2[1].slider("Keep away from water (m)", 0, 50, 15, 5)
-    size = c2[2].select_slider("Zone block size", options=[50, 100, 200], value=100, format_func=lambda v: f"{v} m")
-    plant = plantable_now(open_max, buffer_m)
+    gap = c2[2].slider("Keep away from existing plants (m)", 0.0, 5.0, float(spacing) / 2, 0.5,
+                       help="No new planting within this distance of a tree or seedling already there. "
+                            "Half the spacing is a good default.")
+    size = c2[3].select_slider("Temporary block size", options=[50, 100, 200], value=100,
+                               format_func=lambda v: f"{v} m")
+    plant = plantable_now(open_max, buffer_m, plant_gap_m=gap)
     plant_ha = float(plant.sum() * site.grid.cell_ha)
     need = planner.seedlings_needed(plant_ha, spacing, layout, allowance)
     k = st.columns(4)
@@ -503,15 +613,20 @@ def page_planner():
     tab = tab[tab["plantable_ha"] > 0][["zone", "plantable_ha", "seedlings"]].rename(columns=NICE)
     m = base_map(site, 460)
     add_overlay(m, get_rgb_overlay(site_key, dry_flight, site, f"{site_key}-{dry_flight}-{boundary_name}"), "Drone image")
-    add_overlay(m, plantable_overlay(open_max, buffer_m), "Plantable ground")
+    add_overlay(m, plantable_overlay(open_max, buffer_m, gap), "Plantable ground")
+    big, young = plants_for(dry_flight)
+    if big is not None:
+        add_trees(m, big, show=False)
+    if young is not None:
+        add_young(m, young, show=False)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="planner-map", height=460)
     st.dataframe(tab, hide_index=True, use_container_width=True)
     st.download_button("Download planting plan (CSV)", tab.assign(Species=species, **{"Spacing (m)": spacing}, Layout=layout)
                        .to_csv(index=False), f"planting_plan_{site_key}.csv", "text/csv")
-    st.caption(f"Plantable = open ground in the {label(dry_flight)} flight, at least {buffer_m} m from water, "
-               "patches of 100 m² or more. Roads, paths and recently planted rows are not separated yet: "
-               "check on the map before ordering seedlings.")
+    st.caption(f"Plantable = open ground in the {label(dry_flight)} flight, at least {buffer_m} m from water and "
+               f"{gap:g} m from any detected tree or seedling, in patches of 100 m² or more. Roads, paths and very "
+               "small seedlings the detector missed are not removed: check on the map before ordering seedlings.")
 
 
 def page_satellite():
@@ -535,6 +650,36 @@ def page_satellite():
     fig.update_layout(height=380, yaxis_title="NDVI", margin=dict(l=10, r=10, t=10, b=10),
                       legend=dict(orientation="h", y=-0.15))
     st.plotly_chart(fig, use_container_width=True)
+    from plantmore.s2 import seasonal
+
+    st.markdown("**Same season, year by year**")
+    sea = seasonal(df)
+    fig2 = px.bar(sea, x="year", y="ndvi", color="season", barmode="group", text="ndvi",
+                  color_discrete_map={"dry": "#c8a165", "wet": "#2e8b57"},
+                  labels={"ndvi": "Median NDVI", "year": "Year", "season": "Season"},
+                  hover_data={"n_dates": True})
+    fig2.update_traces(texttemplate="%{text:.2f}", textposition="outside")
+    fig2.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), yaxis_range=[0, 1],
+                       legend=dict(orientation="h", y=-0.2))
+    st.plotly_chart(fig2, use_container_width=True)
+    st.caption("NDVI swings every year between the dry season (Nov-Mar, low) and the rains (Apr-Oct, high), which "
+               "is why the line above looks erratic. Comparing the same season each year shows the real trend. "
+               "Dry season is counted with the year it ends in. Few cloud-free scenes exist in the rains, so wet "
+               "bars rest on fewer dates (hover to see how many).")
+
+    st.markdown("**Satellite and drone at the drone flight dates**")
+    rows = []
+    for f in flights:
+        t0 = pd.Timestamp(f + "-15")
+        near = d[(d["date"] - t0).abs() <= pd.Timedelta(days=45)]
+        rows.append({"Flight": label(f), "Drone green cover (% of land)": S.site_summary(site, f)["green_cover_pct_of_land"],
+                     "Satellite NDVI (within 45 days)": round(float(near["ndvi"].median()), 2) if len(near) else None,
+                     "Satellite dates used": len(near)})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.caption("Both go down in the dry season and up in the rains, so they agree in direction. They measure "
+               "different things: drone green cover is the share of ground that looks green at 10 cm; satellite "
+               "NDVI is how much healthy leaf there is in each 10 m square, using near-infrared light.")
+
     c = st.columns(3)
     c[0].metric("Clear scenes", f"{len(df):,}")
     c[1].metric("Latest", f"{df['ndvi'].iloc[-1]:.2f}", help=str(df["date"].iloc[-1]))
@@ -554,15 +699,21 @@ def page_about():
 - **Greenness score**: median Excess Green of the land. It is a relative score from an ordinary colour camera,
   not NDVI, which needs a near-infrared camera.
 - **Water**: grey, smooth, unsaturated areas found in at least half of the flights.
-- **Tree count**: tree and shrub crowns detected with DeepForest, a pre-trained deep-learning crown detector,
-  on 10 cm images. Reliable in dry-season flights; uncalibrated until checked against hand counts.
+- **Larger trees**: crowns found with DeepForest, a pre-trained deep-learning crown detector, on 10 cm images.
+  Each has a confidence score (0-1) for how sure the detector is.
+- **Young trees and seedlings**: small, round, strongly green crowns (about 0.45-2.3 m across) found on the
+  full-detail 3 cm image. Both counts are reliable in dry-season flights and uncalibrated until checked
+  against hand counts. Crown size is width seen from above, not height.
 - **Change**: 0.5 m cells that became green or lost green cover between two flights. Compare flights from the
   same season; otherwise rainfall dominates.
-- **Plantable ground**: open ground in a dry-season flight (when grass is brown), away from water. Roads, paths
-  and buildings inside the boundary are not separated yet.
+- **Plantable ground**: open ground in a dry-season flight (when grass is brown), away from water and from every
+  detected tree or seedling. Roads, paths and buildings inside the boundary are not separated yet.
 - **Seedlings**: square spacing s gives 10,000 / s² per hectare (3 x 3 m = 1,111); triangular gives
   10,000 / (0.866 x s²); plus an allowance for replacing seedlings that die.
-- **Satellite trend**: Sentinel-2 NDVI (10 m), updated weekly, for the period between drone flights.
+- **Satellite trend**: Sentinel-2 NDVI (10 m), updated weekly. Compare the same season each year: the
+  dry-season/rainy-season swing is larger than the year-to-year change.
+- **Species**: not identified. An ordinary colour camera cannot reliably tell species apart without labelled
+  examples of each species from the field.
 
 **Data**: drone orthomosaics (RGB, 2-4 cm) from the project's Google Drive folder, processed automatically
 when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Computer.
@@ -574,7 +725,7 @@ when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Compute
 
 
 {
-    "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Number of trees": page_trees,
+    "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and young plants": page_trees,
     "Management zones": page_zones, "Planting planner": page_planner, "Satellite trend": page_satellite,
     "About and methods": page_about,
 }[page]()
