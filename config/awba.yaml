@@ -9,7 +9,7 @@ site:
 
 flights:
   source: gdrive                         # gdrive | local
-  location: 1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-   # Drive folder id, or a local path
+  location: 1yJ2Q4VAdGaRWD6TsIl6d49wZLxFL_zMO   # Drive folder id, or a local path
   reference: 2026                        # flight all others are aligned to
 
 planting:
