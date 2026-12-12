@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "src/plantmore/s2.py"
+      - "src/plantmore/chm.py"
       - ".github/workflows/satellite.yml"
 
 permissions:
@@ -40,7 +41,9 @@ jobs:
             d=$(dirname "$b")
             echo "== $d"
             plantmore s2 --boundary "$b" --out "$d/s2_ndvi.csv" --start 2019-01-01 > "$d/s2_log.txt" 2>&1 || status=1
-            tail -3 "$d/s2_log.txt"
+            plantmore s2-maps "$d" >> "$d/s2_log.txt" 2>&1 || status=1
+            plantmore chm "$d" >> "$d/s2_log.txt" 2>&1 || status=1
+            tail -4 "$d/s2_log.txt"
           done
           exit $status
       - name: commit
@@ -48,7 +51,7 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f results/*/s2_ndvi.csv results/*/s2_log.txt 2>/dev/null || true
+          git add -f results/*/s2_ndvi.csv results/*/s2_log.txt results/*/*/s2_ndvi.tif results/*/*/s2_ndvi.json results/*/meta_chm.* results/*/meta_treetops.csv 2>/dev/null || true
           git commit -m "Update Sentinel-2 NDVI" || { echo "no change"; exit 0; }
           git pull --rebase
           git push

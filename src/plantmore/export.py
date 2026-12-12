@@ -1,0 +1,205 @@
+"""Downloads: a data package (zip of GeoTIFFs, CSVs and GeoJSON) and a PDF field bulletin.
+
+Everything here works on arrays already on the site grid, so the app can build
+both files in memory in a second or two.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from datetime import date
+
+import numpy as np
+
+
+# ---------------------------------------------------------------- GeoTIFF bytes
+
+def geotiff_bytes(arr: np.ndarray, transform, crs: str, nodata=None, descriptions=None) -> bytes:
+    """A compressed GeoTIFF of a (h, w) or (bands, h, w) array, in memory."""
+    from rasterio.io import MemoryFile
+
+    a = arr if arr.ndim == 3 else arr[None]
+    prof = dict(driver="GTiff", width=a.shape[2], height=a.shape[1], count=a.shape[0], dtype=str(a.dtype),
+                crs=crs, transform=transform, compress="deflate", tiled=True, blockxsize=256, blockysize=256)
+    if nodata is not None:
+        prof["nodata"] = nodata
+    with MemoryFile() as mem:
+        with mem.open(**prof) as dst:
+            dst.write(a)
+            for i, d in enumerate(descriptions or [], start=1):
+                dst.set_band_description(i, d)
+        return mem.read()
+
+
+def cover_layer(cover_pct: np.ndarray) -> np.ndarray:
+    """Green cover % per cell as uint8 0-100, 255 = no data."""
+    out = np.full(cover_pct.shape, 255, "uint8")
+    ok = np.isfinite(cover_pct)
+    out[ok] = np.clip(np.round(cover_pct[ok]), 0, 100).astype("uint8")
+    return out
+
+
+README = """PlantMore data package
+=====================
+Site: {site}
+Flights: {fa} (main), compared with {fb}
+Created: {today}
+Coordinate system: {crs} (UTM zone 31N, metres). Grid cell: {res} m.
+
+Files
+- green_cover_{fa}.tif / green_cover_{fb}.tif : % of each cell that is green (Excess Green > 0.05), 0-100, 255 = no data
+- greenness_{fa}.tif : mean Excess Green index per cell (float, NaN = no data)
+- water.tif : 1 = open water
+- plantable.tif : 1 = plantable open ground (dry-season flight {dry})
+- change_{fb}_to_{fa}.tif : 0 not green both, 1 became green, 2 lost green cover, 3 green both, 255 no data
+- ndvi_{fa}.tif / ndvi_{fb}.tif : Sentinel-2 NDVI median composite (10 m), if available
+- plants_{dry}.csv / plants_{dry}.geojson : every detected tree and young plant with latitude, longitude, crown size
+- zones.csv : per-zone summary; boundary.geojson : site boundary
+Counts and areas are estimates until checked against field plots.
+"""
+
+
+def data_package(files: dict[str, bytes | str], readme: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("README.txt", readme)
+        for name, data in files.items():
+            z.writestr(name, data if isinstance(data, (bytes, str)) else bytes(data))
+    return buf.getvalue()
+
+
+def plants_geojson(df) -> str:
+    feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [float(r["Longitude"]), float(r["Latitude"])]},
+              "properties": {k: (None if (isinstance(v, float) and np.isnan(v)) else v) for k, v in r.items()
+                             if k not in ("Latitude", "Longitude")}}
+             for r in df.to_dict("records")]
+    return json.dumps({"type": "FeatureCollection", "features": feats})
+
+
+# ---------------------------------------------------------------- PDF bulletin
+
+GREEN = "#1f6b45"
+
+
+def _map_extent(grid):
+    left, bottom, right, top = grid.bounds
+    return [left, right, bottom, top]
+
+
+def _scalebar(ax, grid, length_m=100):
+    left, bottom, right, top = grid.bounds
+    x0, y0 = left + (right - left) * 0.05, bottom + (top - bottom) * 0.05
+    ax.plot([x0, x0 + length_m], [y0, y0], color="black", lw=3, solid_capstyle="butt")
+    ax.plot([x0, x0 + length_m], [y0, y0], color="white", lw=1.2, solid_capstyle="butt")
+    ax.text(x0 + length_m / 2, y0 + (top - bottom) * 0.02, f"{length_m} m", ha="center", fontsize=7)
+    ax.annotate("N", xy=(right - (right - left) * 0.06, top - (top - bottom) * 0.06),
+                xytext=(right - (right - left) * 0.06, top - (top - bottom) * 0.16),
+                arrowprops=dict(arrowstyle="-|>", color="black", lw=1), ha="center", fontsize=8, fontweight="bold")
+
+
+def _rgb_image(rgb):
+    img = np.nan_to_num(rgb, nan=255).transpose(1, 2, 0)
+    return np.clip(img, 0, 255).astype("uint8")
+
+
+def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_young, change: np.ndarray,
+                 plantable: np.ndarray, zones_table, ndvi: dict | None = None) -> bytes:
+    """Two-page A4 PDF.
+
+    info: site, flight_a, flight_b, dry_flight, kpis (list of (label, value)), notes (list of str), refs (list of str)
+    rgb: (3, h, w) float on the site grid; change: uint8 codes; plantable: bool; ndvi: {"a": arr, "b": arr} or None.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
+
+    ext = _map_extent(grid)
+    buf = io.BytesIO()
+    with PdfPages(buf) as pdf:
+        # ---- page 1
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.text(0.06, 0.955, "PlantMore field bulletin", fontsize=18, fontweight="bold", color=GREEN)
+        fig.text(0.06, 0.93, f"{info['site']}", fontsize=10.5)
+        fig.text(0.06, 0.912, f"Main flight: {info['flight_a']}   Compared with: {info['flight_b']}   "
+                              f"Created: {date.today().isoformat()}", fontsize=8.5, color="#555")
+        kpis = info["kpis"]
+        n = len(kpis)
+        for i, (lab, val) in enumerate(kpis):
+            x = 0.06 + i * (0.88 / n)
+            fig.patches.append(matplotlib.patches.FancyBboxPatch((x, 0.835), 0.88 / n - 0.012, 0.06,
+                               boxstyle="round,pad=0.004,rounding_size=0.01", transform=fig.transFigure,
+                               facecolor="#eef5f0", edgecolor="#cfe0d5"))
+            fig.text(x + 0.012, 0.875, lab, fontsize=7.5, color="#456")
+            fig.text(x + 0.012, 0.847, val, fontsize=14, fontweight="bold")
+
+        ax1 = fig.add_axes([0.06, 0.45, 0.88, 0.36])
+        ax1.imshow(_rgb_image(rgb), extent=ext, interpolation="bilinear")
+        pa = np.ma.masked_where(~plantable, plantable.astype(float))
+        ax1.imshow(pa, extent=ext, cmap=ListedColormap(["#ffc400"]), alpha=0.45, interpolation="nearest")
+        if plants_xy_big is not None and len(plants_xy_big):
+            ax1.scatter(plants_xy_big[:, 0], plants_xy_big[:, 1], s=4, c="#ffe600", edgecolors="black", linewidths=0.2)
+        if plants_xy_young is not None and len(plants_xy_young):
+            ax1.scatter(plants_xy_young[:, 0], plants_xy_young[:, 1], s=1.2, c="#ff4fd8", linewidths=0)
+        ax1.set_title(f"Drone image {info['flight_a']}: trees (yellow), young plants (pink), plantable ground (orange)",
+                      fontsize=8.5, loc="left")
+        ax1.set_xticks([]); ax1.set_yticks([])
+        _scalebar(ax1, grid)
+
+        ax2 = fig.add_axes([0.06, 0.06, 0.88, 0.36])
+        ax2.imshow(_rgb_image(rgb).mean(axis=2), extent=ext, cmap="gray", vmin=0, vmax=255, alpha=0.55)
+        ch = np.ma.masked_where(~np.isin(change, [1, 2]), change)
+        ax2.imshow(ch, extent=ext, cmap=ListedColormap(["#28aa3c", "#dc3228"]), vmin=1, vmax=2, interpolation="nearest")
+        ax2.legend(handles=[Patch(color="#28aa3c", label="Became green"), Patch(color="#dc3228", label="Lost green cover")],
+                   loc="lower right", fontsize=7, framealpha=0.9)
+        ax2.set_title(f"Change in green cover, {info['flight_b']} to {info['flight_a']}", fontsize=8.5, loc="left")
+        ax2.set_xticks([]); ax2.set_yticks([])
+        _scalebar(ax2, grid)
+        pdf.savefig(fig)
+        plt.close(fig)
+
+        # ---- page 2
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.text(0.06, 0.955, "Zones, satellite NDVI and notes", fontsize=14, fontweight="bold", color=GREEN)
+        y = 0.93
+        if ndvi and any(v is not None for v in ndvi.values()):
+            axs = [fig.add_axes([0.06, 0.66, 0.42, 0.25]), fig.add_axes([0.52, 0.66, 0.42, 0.25])]
+            for ax, key, lab in zip(axs, ("b", "a"), (info["flight_b"], info["flight_a"])):
+                arr = ndvi.get(key)
+                if arr is not None:
+                    im = ax.imshow(arr, extent=ext, cmap="RdYlGn", vmin=0, vmax=0.9, interpolation="nearest")
+                    mean = float(np.nanmean(arr)) if np.isfinite(arr).any() else float("nan")
+                    ax.set_title(f"Sentinel-2 NDVI {lab} (mean {mean:.2f})", fontsize=8.5, loc="left")
+                else:
+                    ax.text(0.5, 0.5, "not available", ha="center", transform=ax.transAxes)
+                ax.set_xticks([]); ax.set_yticks([])
+            cax = fig.add_axes([0.06, 0.645, 0.88, 0.008])
+            fig.colorbar(im, cax=cax, orientation="horizontal").ax.tick_params(labelsize=7)
+            y = 0.6
+        cols = list(zones_table.columns)
+        rows = zones_table.head(22).values.tolist()
+        tab_ax = fig.add_axes([0.06, y - 0.36, 0.88, 0.34])
+        tab_ax.axis("off")
+        tab_ax.set_title("Zones (top 22 by plantable area)", fontsize=9, loc="left")
+        if rows:
+            t = tab_ax.table(cellText=[[f"{v:,.2f}" if isinstance(v, float) else f"{v}" for v in r] for r in rows],
+                             colLabels=cols, loc="upper left", cellLoc="right", colLoc="center")
+            t.auto_set_font_size(False)
+            t.set_fontsize(6.5)
+            t.scale(1, 1.15)
+        ny = y - 0.4
+        fig.text(0.06, ny, "Notes", fontsize=9, fontweight="bold")
+        for i, line in enumerate(info.get("notes", [])):
+            fig.text(0.06, ny - 0.02 * (i + 1), f"- {line}", fontsize=7.2, wrap=True)
+        ry = ny - 0.02 * (len(info.get("notes", [])) + 2)
+        fig.text(0.06, ry, "Key references", fontsize=9, fontweight="bold")
+        for i, line in enumerate(info.get("refs", [])):
+            fig.text(0.06, ry - 0.018 * (i + 1), line, fontsize=6.5, color="#333")
+        pdf.savefig(fig)
+        plt.close(fig)
+    return buf.getvalue()

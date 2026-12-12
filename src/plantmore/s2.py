@@ -159,6 +159,132 @@ def _read_scene(item, geom_utm, crs_site, min_clear):
     return stats if stats["clear_frac"] >= min_clear else None
 
 
+# ---------------------------------------------------------------- NDVI maps at flight dates
+
+def site_grid_10m(boundary, crs: str = "EPSG:32631", res: float = 10.0, pad: float = 20.0):
+    """(transform, (height, width), crs) of a 10 m grid over the boundary, snapped to multiples of `res`."""
+    import math
+
+    from rasterio.transform import from_origin
+
+    minx, miny, maxx, maxy = boundary.to_crs(crs).total_bounds
+    minx, miny = math.floor((minx - pad) / res) * res, math.floor((miny - pad) / res) * res
+    maxx, maxy = math.ceil((maxx + pad) / res) * res, math.ceil((maxy + pad) / res) * res
+    w, h = int(round((maxx - minx) / res)), int(round((maxy - miny) / res))
+    return from_origin(minx, maxy, res, res), (h, w), crs
+
+
+def scene_ndvi_on_grid(item, transform, shape, crs, sign=True) -> np.ndarray:
+    """Per-pixel NDVI of one scene on the target grid; NaN where not clear (SCL not 4, 5 or 7)."""
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.vrt import WarpedVRT
+
+    if sign:
+        import planetary_computer as pc
+
+        item = pc.sign(item)
+    h, w = shape
+    out = {}
+    for band in ("B04", "B08", "SCL"):
+        with rasterio.open(item.assets[band].href) as src, WarpedVRT(
+                src, crs=crs, transform=transform, width=w, height=h, resampling=Resampling.nearest,
+                src_nodata=0, nodata=0) as vrt:
+            out[band] = vrt.read(1)
+    off = boa_offset(item.properties.get("s2:processing_baseline"))
+    red = out["B04"].astype("float32") - off
+    nir = out["B08"].astype("float32") - off
+    clear = np.isin(out["SCL"], SCL_KEEP) & (red > 0) & (nir > 0)
+    ndvi = np.full(shape, np.nan, dtype="float32")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ndvi[clear] = (nir[clear] - red[clear]) / (nir[clear] + red[clear])
+    return ndvi
+
+
+def search_scenes(boundary, start: str, end: str, max_cloud: float = 70):
+    import planetary_computer as pc
+    import pystac_client
+
+    bbox = list(boundary.to_crs(4326).total_bounds)
+    cat = pystac_client.Client.open(STAC_URL, modifier=pc.sign_inplace)
+    return list(cat.search(collections=[COLLECTION], bbox=bbox, datetime=f"{start}/{end}",
+                           query={"eo:cloud_cover": {"lt": max_cloud}}).items())
+
+
+def ndvi_composite(boundary, center: str, days: int = 45, max_cloud: float = 70, searcher=None, reader=None,
+                   log=print) -> dict:
+    """Median NDVI of clear observations within +/- `days` of `center` (YYYY-MM-DD), per 10 m pixel."""
+    import pandas as pd
+
+    searcher = searcher or search_scenes
+    reader = reader or scene_ndvi_on_grid
+    c = pd.Timestamp(center)
+    start, end = (c - pd.Timedelta(days=days)).strftime("%Y-%m-%d"), (c + pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+    transform, shape, crs = site_grid_10m(boundary)
+    items = searcher(boundary, start, end, max_cloud)
+    stack, dates = [], []
+    for it in items:
+        try:
+            a = reader(it, transform, shape, crs)
+        except Exception as e:
+            log(f"skip {getattr(it, 'id', '?')}: {type(e).__name__}: {e}")
+            continue
+        if np.isfinite(a).any():
+            stack.append(a)
+            dates.append(it.datetime.strftime("%Y-%m-%d"))
+    log(f"{center}: {len(items)} scenes in {start}..{end}, {len(stack)} with clear pixels")
+    if stack:
+        arr = np.stack(stack)
+        n = np.isfinite(arr).sum(axis=0)
+        with np.errstate(all="ignore"):
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                med = np.nanmedian(arr, axis=0).astype("float32")
+    else:
+        n = np.zeros(shape, "int16")
+        med = np.full(shape, np.nan, "float32")
+    return {"ndvi": med, "n_obs": n.astype("int16"), "transform": transform, "crs": crs,
+            "dates": sorted(set(dates)), "window": [start, end]}
+
+
+def write_composite(comp: dict, tif_path, json_path=None):
+    import json
+
+    import rasterio
+
+    h, w = comp["ndvi"].shape
+    prof = dict(driver="GTiff", width=w, height=h, count=2, dtype="float32", crs=comp["crs"],
+                transform=comp["transform"], nodata=float("nan"), compress="deflate")
+    Path(tif_path).parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(tif_path, "w", **prof) as d:
+        d.write(comp["ndvi"], 1)
+        d.write(comp["n_obs"].astype("float32"), 2)
+        d.set_band_description(1, "NDVI median")
+        d.set_band_description(2, "clear observations")
+    if json_path:
+        Path(json_path).write_text(json.dumps({"dates": comp["dates"], "window": comp["window"],
+                                               "n_scenes": len(comp["dates"])}, indent=2))
+
+
+def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print, **kw) -> list[str]:
+    """Write <flight>/s2_ndvi.tif (+ .json) for every flight folder (YYYY-MM) that lacks one."""
+    import geopandas as gpd
+
+    rdir = Path(results_dir)
+    boundary = boundary if boundary is not None else gpd.read_file(rdir / "site_boundary.geojson")
+    done = []
+    for fdir in sorted(p for p in rdir.glob("*") if (p / "summary.json").exists()):
+        out = fdir / "s2_ndvi.tif"
+        if out.exists() and not redo:
+            continue
+        comp = ndvi_composite(boundary, f"{fdir.name}-15", days=days, log=log, **kw)
+        write_composite(comp, out, fdir / "s2_ndvi.json")
+        done.append(fdir.name)
+    return done
+
+
 def fetch_ndvi(boundary, start: str, end: str, max_cloud: float = 70, min_clear: float = 0.6,
                workers: int = 8, log=print):
     """Daily NDVI rows for the site between start and end (YYYY-MM-DD)."""

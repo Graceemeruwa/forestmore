@@ -45,6 +45,15 @@ def main(argv=None):
     s2.add_argument("--start", default="2019-01-01", help="first date when the CSV does not exist yet")
     s2.add_argument("--end", default=None)
 
+    sm = sub.add_parser("s2-maps", help="Sentinel-2 NDVI map at each drone flight date")
+    sm.add_argument("results", help="results folder of one site")
+    sm.add_argument("--days", type=int, default=45)
+    sm.add_argument("--redo", action="store_true")
+
+    ch = sub.add_parser("chm", help="Meta/WRI 1 m canopy height and tree tops for a site")
+    ch.add_argument("results", help="results folder of one site")
+    ch.add_argument("--redo", action="store_true")
+
     r = sub.add_parser("run", help="process new flights for a site")
     r.add_argument("--site", required=True)
     r.add_argument("--dry-run", action="store_true")
@@ -82,6 +91,14 @@ def main(argv=None):
 
         df = update_csv(gpd.read_file(args.boundary), args.out, default_start=args.start, end=args.end)
         print(json.dumps({"dates": len(df), "out": args.out}))
+    elif args.cmd == "s2-maps":
+        from .s2 import update_flight_maps
+
+        print(json.dumps({"maps": update_flight_maps(args.results, days=args.days, redo=args.redo)}))
+    elif args.cmd == "chm":
+        from .chm import build
+
+        print(json.dumps({"written": build(args.results, redo=args.redo)}))
     elif args.cmd == "run":
         from .pipeline import run_site
 

@@ -152,3 +152,80 @@ def test_seasonal_groups_dry_season_across_new_year():
     assert s.loc[(2024, "dry"), "ndvi"] == 0.7
     assert out["season"].tolist() == ["dry", "wet", "dry"]                                 # wet before dry each year
     assert len(s2.seasonal(None)) == 0
+
+
+def _scene(tmp_path, name, ndvi_val, cloud_cols=(), when="2022-11-10", baseline="05.00", x0=597000.0, y0=824000.0):
+    """Fake scene files whose NDVI is ndvi_val (offset included), clouds in the given SCL columns."""
+    off = s2.boa_offset(baseline)
+    red = np.full((300, 300), 1000 + off, "uint16")
+    nir = (red - off) * (1 + ndvi_val) / (1 - ndvi_val) + off
+    scl = np.full((150, 150), 4, "uint8")
+    for c in cloud_cols:
+        scl[:, c] = 9
+    d = tmp_path / name
+    d.mkdir()
+    _cog(d / "B04.tif", red, from_origin(x0, y0, 10, 10))
+    _cog(d / "B08.tif", nir.astype("uint16"), from_origin(x0, y0, 10, 10))
+    _cog(d / "SCL.tif", scl, from_origin(x0, y0, 20, 20))
+    return types.SimpleNamespace(id=name, datetime=dt.datetime.fromisoformat(when),
+                                 properties={"s2:processing_baseline": baseline},
+                                 assets={k: types.SimpleNamespace(href=str(d / f"{k}.tif")) for k in ("B04", "B08", "SCL")})
+
+
+def test_site_grid_10m_snaps_and_pads():
+    b = gpd.GeoSeries([box(597803, 823003, 597998, 823197)], crs=32631)
+    t, (h, w), crs = s2.site_grid_10m(b)
+    assert t.c % 10 == 0 and t.f % 10 == 0 and t.a == 10
+    assert t.c <= 597803 - 20 and t.c + w * 10 >= 597998 + 20
+
+
+def test_scene_ndvi_on_grid_offset_and_clouds(tmp_path):
+    it = _scene(tmp_path, "a", 0.6, cloud_cols=[45])
+    b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
+    t, shape, crs = s2.site_grid_10m(b)
+    a = s2.scene_ndvi_on_grid(it, t, shape, crs, sign=False)
+    assert np.nanmedian(a) == pytest.approx(0.6, abs=0.005)
+    # SCL column 45 at 20 m covers x 597900-597920 -> those 10 m pixels are NaN
+    col = int((597905 - t.c) / 10)
+    assert np.isnan(a[:, col]).all() and np.isfinite(a[:, col + 3]).all()
+
+
+def test_ndvi_composite_median_and_write(tmp_path):
+    scenes = [_scene(tmp_path, "s1", 0.40, when="2022-11-01"), _scene(tmp_path, "s2", 0.60, when="2022-11-11"),
+              _scene(tmp_path, "s3", 0.80, cloud_cols=range(0, 150), when="2022-11-21")]   # all cloud
+    b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
+    seen = {}
+
+    def searcher(boundary, start, end, max_cloud):
+        seen["window"] = (start, end)
+        return scenes
+
+    reader = lambda it, t, sh, crs: s2.scene_ndvi_on_grid(it, t, sh, crs, sign=False)
+    comp = s2.ndvi_composite(b, "2022-11-15", days=45, searcher=searcher, reader=reader, log=lambda *a: None)
+    assert seen["window"] == ("2022-10-01", "2022-12-30")
+    assert np.nanmedian(comp["ndvi"]) == pytest.approx(0.5, abs=0.005)        # median of 0.4 and 0.6
+    assert comp["n_obs"].max() == 2 and comp["dates"] == ["2022-11-01", "2022-11-11"]
+    s2.write_composite(comp, tmp_path / "out" / "s2_ndvi.tif", tmp_path / "out" / "s2_ndvi.json")
+    with rasterio.open(tmp_path / "out" / "s2_ndvi.tif") as r:
+        assert r.count == 2 and r.crs.to_epsg() == 32631 and r.res == (10, 10)
+    assert json.loads((tmp_path / "out" / "s2_ndvi.json").read_text())["n_scenes"] == 2
+
+
+def test_ndvi_composite_no_scenes(tmp_path):
+    b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
+    comp = s2.ndvi_composite(b, "2026-12-15", searcher=lambda *a: [], log=lambda *a: None)
+    assert np.isnan(comp["ndvi"]).all() and comp["dates"] == []
+
+
+def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
+    for f in ("2022-11", "2026-12"):
+        (tmp_path / f).mkdir()
+        (tmp_path / f / "summary.json").write_text("{}")
+    (tmp_path / "2022-11" / "s2_ndvi.tif").write_text("x")
+    b = gpd.GeoDataFrame(geometry=[box(597800, 823000, 598000, 823200)], crs=32631)
+    calls = []
+    monkeypatch.setattr(s2, "ndvi_composite", lambda boundary, center, **kw: calls.append(center) or {
+        "ndvi": np.zeros((2, 2), "float32"), "n_obs": np.ones((2, 2), "int16"),
+        "transform": from_origin(0, 0, 10, 10), "crs": "EPSG:32631", "dates": [], "window": ["a", "b"]})
+    assert s2.update_flight_maps(tmp_path, b, log=lambda *a: None) == ["2026-12"]
+    assert calls == ["2026-12-15"]
