@@ -2,10 +2,5 @@
 0 clear scenes kept, 0 errors
 0 new dates, 156 total -> results/awba/s2_ndvi.csv
 {"dates": 156, "out": "results/awba/s2_ndvi.csv"}
-2022-02-15: 14 scenes in 2022-01-01..2022-04-01, 9 with clear pixels
-2022-05-15: 19 scenes in 2022-03-31..2022-06-29, 10 with clear pixels
-2022-08-15: 4 scenes in 2022-07-01..2022-09-29, 2 with clear pixels
-2022-11-15: 12 scenes in 2022-10-01..2022-12-30, 12 with clear pixels
-{"maps": ["2022-02", "2022-05", "2022-08", "2022-11"]}
-awba: canopy height written, imagery ['2020-01-03'], 476 tree tops >= 5 m
-{"written": true}
+{"maps": []}
+{"written": false}
