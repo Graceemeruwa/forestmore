@@ -1,0 +1,70 @@
+name: canopy height discovery
+
+# One-off: lists Meta/WRI canopy height files for the Awba tiles (v1 quadkey 122220303, v2 1222203031)
+# and saves the listing to manifests/chm_listing.txt.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/chm-discover.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: list bucket
+        run: |
+          mkdir -p manifests
+          python3 - <<'EOF' > manifests/chm_listing.txt 2>&1 || true
+          import urllib.request, urllib.parse, re, json
+          B = "https://dataforgood-fb-data.s3.amazonaws.com/"
+          def ls(prefix, delim=None, n=60):
+              q = {"list-type": "2", "prefix": prefix, "max-keys": str(n)}
+              if delim: q["delimiter"] = delim
+              x = urllib.request.urlopen(B + "?" + urllib.parse.urlencode(q), timeout=60).read().decode()
+              keys = re.findall(r"<Key>([^<]+)</Key><LastModified>[^<]+</LastModified><ETag>[^<]+</ETag><Size>(\d+)</Size>", x)
+              pre = re.findall(r"<Prefix>([^<]+)</Prefix>", x)
+              return keys, pre
+          for root in ["forests/v1/alsgedi_global_v6_float/", "forests/v2/global/dinov3_global_chm_v2_ml3/"]:
+              print("==", root)
+              k, p = ls(root, "/")
+              print("folders:", p); print("files:", k[:20])
+              for sub in p[1:]:
+                  k2, p2 = ls(sub, "/", 5)
+                  print(" ", sub, "sample:", k2[:5], "subfolders:", p2[:5])
+          for pre in ["forests/v1/alsgedi_global_v6_float/chm/122220303", "forests/v1/alsgedi_global_v6_float/metadata/122220303",
+                      "forests/v2/global/dinov3_global_chm_v2_ml3/chm/1222203031", "forests/v2/global/dinov3_global_chm_v2_ml3/1222203031"]:
+              k, _ = ls(pre)
+              print("match", pre, "->", k)
+          EOF
+          cat manifests/chm_listing.txt
+      - name: probe matches
+        run: |
+          python3 - <<'EOF' >> manifests/chm_listing.txt 2>&1 || true
+          import urllib.request, urllib.parse, re
+          B = "https://dataforgood-fb-data.s3.amazonaws.com/"
+          for root in ["forests/v2/global/dinov3_global_chm_v2_ml3/"]:
+              tok = None; hits = []; pages = 0
+              while pages < 40:
+                  q = {"list-type": "2", "prefix": root, "max-keys": "1000"}
+                  if tok: q["continuation-token"] = tok
+                  x = urllib.request.urlopen(B + "?" + urllib.parse.urlencode(q), timeout=60).read().decode()
+                  hits += [k for k in re.findall(r"<Key>([^<]+)</Key>", x) if "1222203031" in k or "122220303" in k]
+                  m = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", x)
+                  pages += 1
+                  if not m: break
+                  tok = m.group(1)
+              print("v2 scan pages", pages, "hits", hits)
+          EOF
+          tail -5 manifests/chm_listing.txt
+      - name: save
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f manifests/chm_listing.txt
+          git commit -m "Canopy height listing" || exit 0
+          git pull --rebase && git push
