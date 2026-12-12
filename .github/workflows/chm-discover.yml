@@ -16,51 +16,40 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: list bucket
+      - run: pip install -q geopandas rasterio
+      - name: dates over the site
         run: |
           mkdir -p manifests
           python3 - <<'EOF' > manifests/chm_listing.txt 2>&1 || true
-          import urllib.request, urllib.parse, re, json
+          import urllib.request, geopandas as gpd, rasterio
+          from shapely.geometry import box
           B = "https://dataforgood-fb-data.s3.amazonaws.com/"
-          def ls(prefix, delim=None, n=60):
-              q = {"list-type": "2", "prefix": prefix, "max-keys": str(n)}
-              if delim: q["delimiter"] = delim
-              x = urllib.request.urlopen(B + "?" + urllib.parse.urlencode(q), timeout=60).read().decode()
-              keys = re.findall(r"<Key>([^<]+)</Key><LastModified>[^<]+</LastModified><ETag>[^<]+</ETag><Size>(\d+)</Size>", x)
-              pre = re.findall(r"<Prefix>([^<]+)</Prefix>", x)
-              return keys, pre
-          for root in ["forests/v1/alsgedi_global_v6_float/", "forests/v2/global/dinov3_global_chm_v2_ml3/"]:
-              print("==", root)
-              k, p = ls(root, "/")
-              print("folders:", p); print("files:", k[:20])
-              for sub in p[1:]:
-                  k2, p2 = ls(sub, "/", 5)
-                  print(" ", sub, "sample:", k2[:5], "subfolders:", p2[:5])
-          for pre in ["forests/v1/alsgedi_global_v6_float/chm/122220303", "forests/v1/alsgedi_global_v6_float/metadata/122220303",
-                      "forests/v2/global/dinov3_global_chm_v2_ml3/chm/1222203031", "forests/v2/global/dinov3_global_chm_v2_ml3/1222203031"]:
-              k, _ = ls(pre)
-              print("match", pre, "->", k)
+          site = box(3.8864, 7.4372, 3.8942, 7.4445)
+          for ver, key, meta in [("v1", "forests/v1/alsgedi_global_v6_float/chm/122220303.tif", "forests/v1/alsgedi_global_v6_float/metadata/122220303.geojson"),
+                                 ("v2", "forests/v2/global/dinov3_global_chm_v2_ml3/chm/1222203031.tif", "forests/v2/global/dinov3_global_chm_v2_ml3/metadata/1222203031.geojson")]:
+              print("==", ver)
+              for k in (key, meta):
+                  try:
+                      r = urllib.request.urlopen(urllib.request.Request(B + k, method="HEAD"), timeout=60)
+                      print("exists", k, r.headers.get("Content-Length"))
+                  except Exception as e:
+                      print("missing", k, e)
+              try:
+                  with rasterio.open("/vsicurl/" + B + key) as src:
+                      print("crs", src.crs, "res", src.res, "dtype", src.dtypes, "nodata", src.nodata, "size", src.width, src.height, "tags", src.tags())
+              except Exception as e:
+                  print("cannot open", e)
+              try:
+                  urllib.request.urlretrieve(B + meta, "/tmp/meta.geojson")
+                  g = gpd.read_file("/tmp/meta.geojson")
+                  print("columns", list(g.columns), "rows", len(g))
+                  hit = g[g.intersects(site)]
+                  print("rows over site", len(hit))
+                  print(hit.drop(columns="geometry").head(20).to_string())
+              except Exception as e:
+                  print("meta error", e)
           EOF
           cat manifests/chm_listing.txt
-      - name: probe matches
-        run: |
-          python3 - <<'EOF' >> manifests/chm_listing.txt 2>&1 || true
-          import urllib.request, urllib.parse, re
-          B = "https://dataforgood-fb-data.s3.amazonaws.com/"
-          for root in ["forests/v2/global/dinov3_global_chm_v2_ml3/"]:
-              tok = None; hits = []; pages = 0
-              while pages < 40:
-                  q = {"list-type": "2", "prefix": root, "max-keys": "1000"}
-                  if tok: q["continuation-token"] = tok
-                  x = urllib.request.urlopen(B + "?" + urllib.parse.urlencode(q), timeout=60).read().decode()
-                  hits += [k for k in re.findall(r"<Key>([^<]+)</Key>", x) if "1222203031" in k or "122220303" in k]
-                  m = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", x)
-                  pages += 1
-                  if not m: break
-                  tok = m.group(1)
-              print("v2 scan pages", pages, "hits", hits)
-          EOF
-          tail -5 manifests/chm_listing.txt
       - name: save
         run: |
           git config user.name "github-actions"
