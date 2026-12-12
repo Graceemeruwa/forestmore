@@ -94,3 +94,9 @@ div[data-testid="stSegmentedControl"] button { border-radius: 10px; }
   iframe[title="streamlit_folium.st_folium"] { height: 62vh !important; min-height: 320px; }
   div[data-testid="stPlotlyChart"] { padding: 2px; }
 }
+
+/* colour legend under maps */
+.pm-legend { max-width: 420px; margin: .1rem 0 .6rem 0; }
+.pm-legend-title { font-size: .8rem; color: var(--pm-muted); margin-bottom: .15rem; }
+.pm-legend-bar { height: 10px; border-radius: 5px; border: 1px solid rgba(0,0,0,.08); }
+.pm-legend-ends { display: flex; justify-content: space-between; font-size: .75rem; color: var(--pm-muted); }

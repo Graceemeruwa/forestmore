@@ -12,3 +12,4 @@ pandas
 numpy
 pyyaml
 pillow
+matplotlib>=3.7

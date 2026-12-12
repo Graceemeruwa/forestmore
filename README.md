@@ -22,6 +22,9 @@ First site: Awba Dam replanting area, University of Ibadan, Oyo State, Nigeria
 | Seedlings | 10,000 / s² per ha (square), 10,000 / (0.866 s²) (triangular), plus replacements | |
 | Zones | The department's zone map (upload), or temporary blocks until it is added | Per-zone table and download |
 | Satellite trend | Sentinel-2 NDVI (10 m), weekly, with same-season comparison by year | Microsoft Planetary Computer, no account needed |
+| NDVI maps | Sentinel-2 NDVI median within about 45 days of each drone flight (10 m), and the change between two flights | Same; made by the weekly satellite job (`plantmore s2-maps`) |
+| Tree height before planting | Meta/WRI 1 m canopy height map (CHMv2) and its tall tree tops; over Awba the source images are from 3 Jan 2020, so it is a pre-planting baseline | AWS Open Data, no account needed (`plantmore chm`) |
+| Downloads | Two-page PDF field bulletin and a zip of GeoTIFF maps, plant points (CSV, GeoJSON), zone table and boundary | Built in the app on request |
 
 ## Add a site (plug and play)
 

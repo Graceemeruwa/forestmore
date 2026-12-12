@@ -99,6 +99,20 @@ def _scalebar(ax, grid, length_m=100):
                 arrowprops=dict(arrowstyle="-|>", color="black", lw=1), ha="center", fontsize=8, fontweight="bold")
 
 
+MAX_ZONE_ROWS = 16
+
+
+def _fmt(v) -> str:
+    """Whole numbers (ints) without decimals, other numbers with two."""
+    if isinstance(v, (int, np.integer)):
+        return f"{int(v):,}"
+    if isinstance(v, (float, np.floating)):
+        if not np.isfinite(v):
+            return "-"
+        return f"{v:,.2f}"
+    return str(v)
+
+
 def _rgb_image(rgb):
     img = np.nan_to_num(rgb, nan=255).transpose(1, 2, 0)
     return np.clip(img, 0, 255).astype("uint8")
@@ -182,21 +196,21 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
             fig.colorbar(im, cax=cax, orientation="horizontal").ax.tick_params(labelsize=7)
             y = 0.6
         cols = list(zones_table.columns)
-        rows = zones_table.head(22).values.tolist()
+        rows = zones_table.head(MAX_ZONE_ROWS).values.tolist()
         tab_ax = fig.add_axes([0.06, y - 0.36, 0.88, 0.34])
         tab_ax.axis("off")
-        tab_ax.set_title("Zones (top 22 by plantable area)", fontsize=9, loc="left")
+        tab_ax.set_title(f"Zones (top {MAX_ZONE_ROWS} by plantable area)", fontsize=9, loc="left")
         if rows:
-            t = tab_ax.table(cellText=[[f"{v:,.2f}" if isinstance(v, float) else f"{v}" for v in r] for r in rows],
+            t = tab_ax.table(cellText=[[_fmt(v) for v in r] for r in rows],
                              colLabels=cols, loc="upper left", cellLoc="right", colLoc="center")
             t.auto_set_font_size(False)
             t.set_fontsize(6.5)
             t.scale(1, 1.15)
-        ny = y - 0.4
+        ny = y - 0.36
         fig.text(0.06, ny, "Notes", fontsize=9, fontweight="bold")
         for i, line in enumerate(info.get("notes", [])):
-            fig.text(0.06, ny - 0.02 * (i + 1), f"- {line}", fontsize=7.2, wrap=True)
-        ry = ny - 0.02 * (len(info.get("notes", [])) + 2)
+            fig.text(0.06, ny - 0.018 * (i + 1), f"- {line}", fontsize=7.2, wrap=True)
+        ry = ny - 0.018 * (len(info.get("notes", [])) + 2)
         fig.text(0.06, ry, "Key references", fontsize=9, fontweight="bold")
         for i, line in enumerate(info.get("refs", [])):
             fig.text(0.06, ry - 0.018 * (i + 1), line, fontsize=6.5, color="#333")

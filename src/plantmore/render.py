@@ -98,3 +98,37 @@ def rgb_overlay(rgb: np.ndarray, grid) -> tuple[str, list]:
     rgba[..., :3] = np.clip(np.nan_to_num(r), 0, 255).astype("uint8").transpose(1, 2, 0)
     rgba[ok, 3] = 255
     return encode(rgba, "WEBP", quality=82), bounds
+
+
+# colour ramps as (position 0-1, (r, g, b)) stops
+NDVI_RAMP = [(0.0, (165, 0, 38)), (0.25, (244, 109, 67)), (0.5, (254, 224, 139)), (0.75, (102, 189, 99)),
+             (1.0, (0, 104, 55))]
+CHANGE_RAMP = [(0.0, (202, 0, 32)), (0.5, (247, 247, 247)), (1.0, (0, 136, 55))]
+HEIGHT_RAMP = [(0.0, (255, 255, 204)), (0.25, (194, 230, 153)), (0.5, (120, 198, 121)), (0.75, (49, 163, 84)),
+               (1.0, (0, 69, 41))]
+
+
+def ramp_colours(values: np.ndarray, ramp, vmin: float, vmax: float) -> np.ndarray:
+    """Map values to RGB (n, 3) uint8 by linear interpolation between ramp stops."""
+    t = np.clip((np.asarray(values, float) - vmin) / (vmax - vmin), 0, 1)
+    pos = np.array([p for p, _ in ramp])
+    cols = np.array([c for _, c in ramp], float)
+    return np.stack([np.interp(t, pos, cols[:, i]) for i in range(3)], axis=-1).astype("uint8")
+
+
+def ramp_overlay(arr: np.ndarray, grid, ramp, vmin: float, vmax: float, alpha: int = 215,
+                 hide_below: float | None = None) -> tuple[str, list]:
+    """Continuous layer (NaN = transparent) shaded with a colour ramp. Values below hide_below are transparent."""
+    a, bounds = to_4326(arr.astype("float32"), grid)
+    ok = np.isfinite(a)
+    if hide_below is not None:
+        ok &= a >= hide_below
+    rgba = np.zeros(a.shape + (4,), "uint8")
+    rgba[ok, :3] = ramp_colours(a[ok], ramp, vmin, vmax)
+    rgba[ok, 3] = alpha
+    return encode(rgba), bounds
+
+
+def ramp_css(ramp) -> str:
+    """CSS linear-gradient for a legend bar."""
+    return "linear-gradient(to right, " + ", ".join(f"rgb{c} {p * 100:.0f}%" for p, c in ramp) + ")"

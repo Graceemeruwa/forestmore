@@ -58,7 +58,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         "exg_median": "Greenness score"}
 PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
-         "Planting planner", "Satellite trend", "Add a site", "About and methods"]
+         "Planting planner", "Satellite trend", "Downloads", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="PlantMore - plantation monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
@@ -402,6 +402,104 @@ def latest_wet():
     return wet[-1] if wet else None
 
 
+# ------------------------------------------------------------------ extra layers (satellite NDVI, Meta canopy height)
+
+def _read_native(path):
+    """A single-band raster at its own resolution, NaN outside the site boundary, plus its grid."""
+    import rasterio
+    from rasterio.features import geometry_mask
+
+    with rasterio.open(path) as s:
+        a = s.read(1).astype("float32")
+        if s.nodata is not None and not np.isnan(s.nodata):
+            a[a == s.nodata] = np.nan
+        g = S.Grid(s.transform, s.shape, str(s.crs), float(s.res[0]))
+    out = geometry_mask(list(boundary_gdf.to_crs(g.crs).geometry), out_shape=g.shape, transform=g.transform)
+    a[out] = np.nan
+    return a, g
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def get_ndvi(site_key: str, flight: str, cache_key: str):
+    """(NDVI array, grid, info) for the Sentinel-2 composite around a flight, or None."""
+    import json as _json
+
+    p = RESULTS / site_key / flight / "s2_ndvi.tif"
+    if not p.exists():
+        return None
+    a, g = _read_native(p)
+    a[water_share(g) > 0.5] = np.nan   # open water mapped from the drone flights
+    info = _json.loads((p.with_suffix(".json")).read_text()) if p.with_suffix(".json").exists() else {}
+    return a, g, info
+
+
+def water_share(g) -> np.ndarray:
+    """Share (0-1) of each cell of a coarser grid g that is open water in the drone water map."""
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    out = np.zeros(g.shape, "float32")
+    reproject(site.water.astype("float32"), out, src_transform=site.grid.transform, src_crs=site.grid.crs,
+              dst_transform=g.transform, dst_crs=g.crs, resampling=Resampling.average)
+    return out
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def ndvi_overlay(key: tuple, _arr, _grid, change: bool = False):
+    if change:
+        return render.ramp_overlay(_arr, _grid, render.CHANGE_RAMP, -0.3, 0.3)
+    return render.ramp_overlay(_arr, _grid, render.NDVI_RAMP, 0.0, 0.9)
+
+
+@st.cache_data(show_spinner=False)
+def get_chm(site_key: str, cache_key: str):
+    """(canopy height array, grid, info, tree tops) from the Meta/WRI 1 m map, or None."""
+    import json as _json
+
+    p = RESULTS / site_key / "meta_chm.tif"
+    if not p.exists():
+        return None
+    a, g = _read_native(p)
+    info = _json.loads((RESULTS / site_key / "meta_chm.json").read_text())
+    tops = pd.read_csv(RESULTS / site_key / "meta_treetops.csv")
+    r, c = S._xy_to_rc(tops[["x", "y"]].to_numpy(), g)
+    ok = (r >= 0) & (r < g.shape[0]) & (c >= 0) & (c < g.shape[1])
+    keep = np.zeros(len(tops), bool)
+    keep[ok] = np.isfinite(a[r[ok], c[ok]])
+    return a, g, info, tops[keep].reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False)
+def chm_overlay(key: tuple, _arr, _grid):
+    return render.ramp_overlay(_arr, _grid, render.HEIGHT_RAMP, 2, 25, hide_below=2)
+
+
+def height_at(xy: np.ndarray, chm, g, radius_m: float = 2.0) -> np.ndarray:
+    """Tallest canopy-height value within radius_m of each point (NaN outside the map)."""
+    from scipy import ndimage as ndi
+
+    k = max(1, int(round(radius_m / g.res)))
+    mx = ndi.maximum_filter(np.nan_to_num(chm, nan=-1), size=2 * k + 1)
+    r, c = S._xy_to_rc(xy, g)
+    ok = (r >= 0) & (r < g.shape[0]) & (c >= 0) & (c < g.shape[1])
+    out = np.full(len(xy), np.nan)
+    out[ok] = mx[r[ok], c[ok]]
+    out[out < 0] = np.nan
+    return out
+
+
+def legend_bar(ramp, left: str, right: str, title: str):
+    st.markdown(f'<div class="pm-legend"><div class="pm-legend-title">{title}</div>'
+                f'<div class="pm-legend-bar" style="background:{render.ramp_css(ramp)}"></div>'
+                f'<div class="pm-legend-ends"><span>{left}</span><span>{right}</span></div></div>',
+                unsafe_allow_html=True)
+
+
+def chm_date(info) -> str:
+    d = (info.get("imagery_dates") or ["unknown date"])
+    return ", ".join(pd.Timestamp(x).strftime("%-d %b %Y") if x[:2] in ("19", "20") else x for x in d)
+
+
 # ------------------------------------------------------------------ pages
 
 def kpis():
@@ -560,8 +658,13 @@ def page_trees():
                 help="Small, round, strongly green crowns about 0.45-2.3 m across, found on the full-detail image.")
     c[2].metric("Total", f"{total:,}")
     c[3].metric("Per hectare of land", f"{total / land_ha:.0f}" if land_ha else "-")
+    chm = get_chm(site_key, f"{site_key}-{boundary_name}")
     m = base_map(site, 560)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
+    if chm is not None:
+        add_overlay(m, chm_overlay((site_key, boundary_name), chm[0], chm[1]),
+                    f"Tree height before planting ({chm_date(chm[2])}, Meta 1 m map)", show=False, opacity=0.8)
+        add_tall_trees(m, chm[3], chm_date(chm[2]))
     add_plants(m, f, show=True)
     add_trees(m, big, show=False)
     add_boundary(m, boundary_gdf)
@@ -569,10 +672,11 @@ def page_trees():
     st.caption("Yellow = larger trees, pink = young trees and seedlings, drawn at their crown size. Zoom in to see "
                "individual plants. Turn on 'Larger trees' in the layer list to hover over a tree for its details; "
                "every plant's position is in the table below.")
+    old_h = height_at(big[["x", "y"]].to_numpy(float), chm[0], chm[1]) if chm is not None and len(big) else np.full(len(big), np.nan)
     table = pd.concat([
         pd.DataFrame({"Type": "Larger tree", "Latitude": big["lat"], "Longitude": big["lon"],
                       "Crown across, east-west (m)": big["crown_w_m"], "Crown across, north-south (m)": big["crown_h_m"],
-                      "Confidence": big["score"]}),
+                      "Confidence": big["score"], "Height before planting, 2020 (m)": old_h}),
         pd.DataFrame({"Type": "Young tree or seedling", "Latitude": young["lat"], "Longitude": young["lon"],
                       "Crown across, east-west (m)": young["crown_diameter_m"],
                       "Crown across, north-south (m)": young["crown_diameter_m"], "Confidence": np.nan}),
@@ -586,6 +690,8 @@ def page_trees():
         fig.update_yaxes(title_text="Number of plants")
         fig.update_layout(height=280, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=-0.3))
         st.plotly_chart(fig, use_container_width=True)
+    if chm is not None:
+        meta_section(chm, old_h)
     with st.expander("What do confidence and crown size mean?"):
         st.markdown(f"""
 - **Confidence** (larger trees only) is how sure the tree detector is that a box is a tree crown, from 0 to 1.
@@ -597,6 +703,43 @@ def page_trees():
   green crowns on open ground. Weeds of the same size and shape can be counted, and plants touching larger
   bushes are missed. Plants already counted as larger trees are not counted again.
 - Counts are estimates until compared with hand counts in a few sample plots.
+""")
+
+
+def add_tall_trees(m, tops: pd.DataFrame, when: str):
+    fg = folium.FeatureGroup(name=f"Tall trees before planting ({len(tops):,}, Meta 1 m map)", show=False)
+    for r in tops.itertuples():
+        folium.CircleMarker([r.lat, r.lon], radius=4, weight=1.5, color="#00e5ff", fill=True, fill_opacity=0.6,
+                            tooltip=f"tree top about {r.height_m:.0f} m tall in {when}").add_to(fg)
+    fg.add_to(m)
+
+
+def meta_section(chm, old_h):
+    a, g, info, tops = chm
+    when = chm_date(info)
+    st.markdown("**Individual tall trees from the Meta 1 m canopy height map**")
+    st.warning(f"The Meta map over this site was made from satellite images taken on **{when}**, before the 2022 "
+               "planting. It shows the trees that were already there, not the planted seedlings, and it cannot see "
+               "plants under about 2 m. Use it as a 'before' picture.")
+    ok = np.isfinite(old_h)
+    pre = int((old_h[ok] >= 5).sum())
+    c = st.columns(4)
+    c[0].metric("Tall tree tops (5 m and over)", f"{len(tops):,}", help="Highest points of the canopy height map, "
+                "at least 3 m apart. One point is roughly one large tree; clumps can hide several trees.")
+    c[1].metric("Tallest", f"{np.nanmax(a):.0f} m")
+    c[2].metric("Ground under trees over 5 m", f"{100 * np.nansum(a >= 5) / np.isfinite(a).sum():.0f}%")
+    c[3].metric("Larger trees already there", f"{pre:,} of {int(ok.sum()):,}",
+                help="Larger trees found by the drone whose spot already had canopy 5 m or taller in the Meta map: "
+                     "probably older trees, not new planting.")
+    with st.expander("How the Meta map is made and how far to trust it"):
+        st.markdown(f"""
+- Meta and the World Resources Institute estimated tree height for the whole world at 1 m from very high-resolution
+  satellite photos, with a model trained on airborne laser (lidar) heights ({info.get('source', 'CHMv2')}).
+- For the first version, the authors report an average error of about 2.8 m in tree height (Tolan et al. 2024).
+  Errors are larger for single small trees, so the map is best for tall trees and for where canopy is.
+- Tree tops here are local high points of the map, at least 5 m tall and 3 m apart. Neighbouring crowns of the same
+  height can merge into one point.
+- 'Height before planting' in the table below is the tallest map value within 2 m of each larger tree.
 """)
 
 
@@ -717,6 +860,8 @@ def page_satellite():
                "next). Few cloud-free scenes exist in the rains, so those bars rest on fewer dates (hover to see "
                "how many). The latest dry season is still in progress.")
 
+    ndvi_maps()
+
     st.markdown("**Satellite and drone at the drone flight dates**")
     rows = []
     for f in flights:
@@ -737,6 +882,218 @@ def page_satellite():
     st.caption("Mean NDVI of clear land inside the site boundary (10 m pixels; clouds, shadow and water removed; "
                f"scenes below NDVI {0.05} dropped as likely haze). "
                "Dotted lines mark drone flights. This shows the whole site's greening and drying, not individual trees.")
+
+
+def ndvi_maps():
+    """NDVI maps from Sentinel-2 around flight A and flight B, and the change between them."""
+    st.markdown("**NDVI maps at the drone flight dates**")
+    na = get_ndvi(site_key, flight_a, f"{site_key}-{boundary_name}")
+    nb = get_ndvi(site_key, flight_b, f"{site_key}-{boundary_name}")
+    if na is None and nb is None:
+        st.info("The NDVI maps for the flight dates have not been made yet. They are made automatically with the "
+                "weekly satellite update.")
+        return
+    views = [f"NDVI {label(flight_a)}"]
+    if flight_b != flight_a:
+        views += [f"NDVI {label(flight_b)}", "NDVI change"]
+    view = st.segmented_control("NDVI view", views, default=views[0], key="ndvi-view",
+                                label_visibility="collapsed") or views[0]
+    c = st.columns(3)
+    for col, f, n in ((c[0], flight_a, na), (c[1], flight_b, nb)) if flight_b != flight_a else ((c[0], flight_a, na),):
+        col.metric(f"Mean NDVI, {label(f).split(' (')[0]}",
+                   f"{np.nanmean(n[0]):.2f}" if n is not None and np.isfinite(n[0]).any() else "-",
+                   help=None if n is None else f"Median of {n[2].get('n_scenes', '?')} clear Sentinel-2 scenes "
+                   f"between {n[2].get('window', ['?', '?'])[0]} and {n[2].get('window', ['?', '?'])[1]}.")
+    m = base_map(site)
+    if view == "NDVI change":
+        if na is None or nb is None:
+            st.info("NDVI change needs maps for both flights.")
+            return
+        d = na[0] - nb[0]
+        c[2].metric("Mean NDVI change", f"{np.nanmean(d):+.2f}")
+        add_overlay(m, ndvi_overlay(("chg", flight_a, flight_b, site_key, boundary_name), d, na[1], True),
+                    f"NDVI change, {label(flight_b).split(' (')[0]} to {label(flight_a).split(' (')[0]}", opacity=0.85)
+    else:
+        f, n = (flight_a, na) if view == views[0] else (flight_b, nb)
+        if n is None:
+            st.info(f"No NDVI map for {label(f)} yet.")
+            return
+        add_overlay(m, ndvi_overlay(("ndvi", f, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {label(f)}",
+                    opacity=0.85)
+        if n[2].get("n_scenes", 0) < 3:
+            st.warning(f"Only {n[2].get('n_scenes', 0)} clear satellite scene(s) near {label(f)} (rainy-season "
+                       "cloud), so this map is less reliable than the others.")
+    add_boundary(m, boundary_gdf)
+    show_map(m, key=f"ndvi-map-{view}", height=440)
+    if view == "NDVI change":
+        legend_bar(render.CHANGE_RAMP, "-0.3 (less green)", "+0.3 (greener)", "NDVI change")
+    else:
+        legend_bar(render.NDVI_RAMP, "0 (bare / dry)", "0.9 (dense green leaf)", "NDVI")
+    st.caption("Each map is the median of the clear Sentinel-2 scenes within about 45 days of the drone flight, "
+               "10 m pixels (each square is 10 x 10 m, so it shows patches, not single trees). Clouds, shadow and "
+               "open water (from the drone water map) are removed. Compare flights from the same season: the rains raise NDVI everywhere.")
+
+
+def plants_table(flight) -> pd.DataFrame:
+    big, young = plants_for(flight)
+    parts = []
+    if big is not None and len(big):
+        parts.append(pd.DataFrame({"Type": "Larger tree", "Latitude": big["lat"], "Longitude": big["lon"],
+                                   "Crown across, east-west (m)": big["crown_w_m"],
+                                   "Crown across, north-south (m)": big["crown_h_m"], "Confidence": big["score"]}))
+    if young is not None and len(young):
+        parts.append(pd.DataFrame({"Type": "Young tree or seedling", "Latitude": young["lat"], "Longitude": young["lon"],
+                                   "Crown across, east-west (m)": young["crown_diameter_m"],
+                                   "Crown across, north-south (m)": young["crown_diameter_m"], "Confidence": np.nan}))
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(
+        columns=["Type", "Latitude", "Longitude", "Crown across, east-west (m)", "Crown across, north-south (m)", "Confidence"])
+
+
+def zones_now() -> pd.DataFrame:
+    zones = S.grid_zones(boundary_gdf, size_m=BLOCK_M)
+    zid = S.zone_raster(zones, site.grid)
+    txy = all_plant_xy(dry_flight)
+    tab = S.zone_table(zones, zid, site.grid, site.cover[flight_a], site.water, plantable_now(),
+                       planner.seedlings_per_ha(3.0), REPLACEMENTS, trees_xy=txy if len(txy) else None)
+    return tab.rename(columns=NICE)
+
+
+def kpi_values():
+    plant_ha = float(plantable_now().sum() * site.grid.cell_ha)
+    seed = planner.seedlings_needed(plant_ha, 3.0, "square", REPLACEMENTS)["total"]
+    big, young = plants_for(dry_flight)
+    total = (0 if big is None else len(big)) + (0 if young is None else len(young))
+    return [("Trees and young plants", f"{total:,}"), ("Greenness score", f"{summ_a['exg_median']:.2f}"),
+            ("Plantable area", f"{plant_ha:.1f} ha"), ("Seedlings (3 x 3 m + 15%)", f"{seed:,}")]
+
+
+def build_package() -> bytes:
+    from datetime import date as _date
+
+    from plantmore import export as E
+
+    g = site.grid
+    ch = S.change_map(site.cover[flight_b], site.cover[flight_a]).astype("uint8")
+    ch[site.water | ~site.inside] = 255
+    files = {
+        f"green_cover_{flight_a}.tif": E.geotiff_bytes(E.cover_layer(np.where(site.inside, site.cover[flight_a], np.nan)),
+                                                       g.transform, g.crs, 255, ["green cover %"]),
+        "water.tif": E.geotiff_bytes(site.water.astype("uint8"), g.transform, g.crs, None, ["water"]),
+        "plantable.tif": E.geotiff_bytes(plantable_now().astype("uint8"), g.transform, g.crs, None, ["plantable"]),
+        f"change_{flight_b}_to_{flight_a}.tif": E.geotiff_bytes(ch, g.transform, g.crs, 255, ["change"]),
+        "boundary.geojson": boundary_gdf.to_crs(4326).to_json(),
+        "zones.csv": zones_now().to_csv(index=False),
+    }
+    if flight_b != flight_a:
+        files[f"green_cover_{flight_b}.tif"] = E.geotiff_bytes(
+            E.cover_layer(np.where(site.inside, site.cover[flight_b], np.nan)), g.transform, g.crs, 255, ["green cover %"])
+    exg = RESULTS / site_key / flight_a / "greenness_exg_app.tif"
+    if exg.exists():
+        files[f"greenness_{flight_a}.tif"] = exg.read_bytes()
+    pt = plants_table(dry_flight)
+    files[f"plants_{dry_flight}.csv"] = pt.to_csv(index=False)
+    files[f"plants_{dry_flight}.geojson"] = E.plants_geojson(pt)
+    for f in {flight_a, flight_b}:
+        p = RESULTS / site_key / f / "s2_ndvi.tif"
+        if p.exists():
+            files[f"ndvi_{f}.tif"] = p.read_bytes()
+    for name in ("meta_chm.tif", "meta_treetops.csv"):
+        p = RESULTS / site_key / name
+        if p.exists():
+            files[f"before_planting_2020_{name}"] = p.read_bytes()
+    readme = E.README.format(site=site_title(site_key), fa=flight_a, fb=flight_b, dry=dry_flight,
+                             today=_date.today().isoformat(), crs=g.crs, res=g.res)
+    readme += ("- before_planting_2020_meta_chm.tif / ..._meta_treetops.csv : Meta/WRI 1 m canopy height (m) and tall "
+               "tree tops, from satellite images of Jan 2020 (before planting)\n")
+    return E.data_package(files, readme)
+
+
+def bulletin_zones() -> pd.DataFrame:
+    z = zones_now().sort_values("Plantable (ha)", ascending=False)
+    keep = [c for c in ["Zone", "Land (ha)", "Green cover (%)", "Plantable (ha)", "Seedlings", "Trees"] if c in z.columns]
+    return z[keep]
+
+
+def build_bulletin() -> bytes:
+    from plantmore import export as E
+
+    rgb = S.read_on_grid(RESULTS / site_key / flight_a / "rgb_display.tif", site.grid, bands=[1, 2, 3])
+    rgb[:, ~site.inside] = np.nan
+    ch = S.change_map(site.cover[flight_b], site.cover[flight_a])
+    ch[site.water | ~site.inside] = 255
+    big, young = plants_for(flight_a)
+    ndvi = {}
+    for k, f in (("a", flight_a), ("b", flight_b)):
+        n = get_ndvi(site_key, f, f"{site_key}-{boundary_name}")
+        ndvi[k] = None
+        if n is not None:
+            ndvi[k] = S.read_on_grid(RESULTS / site_key / f / "s2_ndvi.tif", site.grid, resampling="nearest")
+            ndvi[k][~site.inside] = np.nan
+    info = {"site": site_title(site_key), "flight_a": label(flight_a), "flight_b": label(flight_b),
+            "dry_flight": label(dry_flight), "kpis": kpi_values(),
+            "notes": [f"Tree and seedling counts from {label(dry_flight)}; uncalibrated until checked in field plots.",
+                      f"Plantable ground: under {OPEN_MAX_PCT}% green, {WATER_BUFFER_M} m from water, 1.5 m from "
+                      "detected plants; roads and paths not removed.",
+                      "Greenness is Excess Green from an ordinary colour camera, not NDVI.",
+                      "Satellite NDVI: Sentinel-2 median within about 45 days of each flight, 10 m pixels.",
+                      f"Zones are temporary {BLOCK_M} m blocks until the department's zones are added."],
+            "refs": ["Woebbecke et al. 1995, Trans. ASAE 38:259 (Excess Green)",
+                     "Weinstein et al. 2020, Methods Ecol. Evol. 11:1743 (DeepForest)",
+                     "Tucker 1979, Remote Sens. Environ. 8:127 (NDVI)",
+                     "Drusch et al. 2012, Remote Sens. Environ. 120:25 (Sentinel-2)"]}
+    pdf = E.bulletin_pdf(info, rgb, site.grid,
+                         None if big is None else big[["x", "y"]].to_numpy(float),
+                         None if young is None else young[["x", "y"]].to_numpy(float),
+                         ch, plantable_now(), bulletin_zones(), ndvi)
+    del rgb
+    release_memory()
+    return pdf
+
+
+def page_downloads():
+    st.subheader("Downloads")
+    st.markdown(f"Files for **{site_title(site_key)}**, main flight **{label(flight_a)}**, compared with "
+                f"**{label(flight_b)}** (change these in the sidebar).")
+    key = (site_key, boundary_name, flight_a, flight_b)
+    a, b = st.columns(2)
+    with a:
+        st.markdown("**Field bulletin (PDF, 2 pages)**")
+        st.caption("Key figures, drone map with trees, young plants and plantable ground, change map, satellite NDVI "
+                   "maps, zone table and notes. Ready to print or share.")
+        if st.session_state.get("pdf_key") != key:
+            if st.button("Prepare the PDF bulletin", type="primary", key="mk-pdf"):
+                with st.spinner("Drawing the maps..."):
+                    st.session_state["pdf"] = build_bulletin()
+                    st.session_state["pdf_key"] = key
+                st.rerun()
+        else:
+            st.download_button("Download the PDF bulletin", st.session_state["pdf"],
+                               f"PlantMore_bulletin_{site_key}_{flight_a}.pdf", "application/pdf", type="primary")
+    with b:
+        st.markdown("**Map data package (zip)**")
+        st.caption("GeoTIFF maps (green cover, water, plantable ground, change, satellite NDVI, tree height before "
+                   "planting), every plant with latitude and longitude (CSV and GeoJSON), zone table and site "
+                   "boundary. Opens in QGIS or ArcGIS.")
+        if st.session_state.get("zip_key") != key:
+            if st.button("Prepare the data package", key="mk-zip"):
+                with st.spinner("Packing the maps..."):
+                    st.session_state["zip"] = build_package()
+                    st.session_state["zip_key"] = key
+                st.rerun()
+        else:
+            st.download_button("Download the data package", st.session_state["zip"],
+                               f"PlantMore_data_{site_key}_{flight_a}.zip", "application/zip")
+    st.markdown("**Single files**")
+    pt = plants_table(dry_flight)
+    c = st.columns(3)
+    c[0].download_button(f"Plants, {label(dry_flight).split(' (')[0]} (CSV)", pt.to_csv(index=False),
+                         f"plants_{site_key}_{dry_flight}.csv", "text/csv")
+    c[1].download_button("Zone table (CSV)", zones_now().to_csv(index=False), f"zones_{site_key}.csv", "text/csv")
+    s2 = RESULTS / site_key / "s2_ndvi.csv"
+    if s2.exists():
+        c[2].download_button("Satellite NDVI series (CSV)", s2.read_bytes(), f"ndvi_series_{site_key}.csv", "text/csv")
+    st.caption("All maps use UTM zone 31N (EPSG:32631). Counts and areas are estimates until checked against "
+               "field plots.")
 
 
 def page_add_site():
@@ -832,6 +1189,9 @@ REFERENCES = [
     ("Main-Knorn, M., Pflug, B., Louis, J., Debaecker, V., Müller-Wilm, U., & Gascon, F. (2017). Sen2Cor for "
      "Sentinel-2. Proc. SPIE 10427, Image and Signal Processing for Remote Sensing XXIII.",
      "10.1117/12.2278218", "Cloud, shadow and water mask (scene classification)"),
+    ("Tolan, J., et al. (2024). Very high resolution canopy height maps from RGB imagery "
+     "using self-supervised vision transformer and convolutional decoder trained on aerial lidar. Remote Sensing of "
+     "Environment, 300, 113888.", "10.1016/j.rse.2023.113888", "Meta 1 m canopy height map (tree height before planting)"),
     ("Olofsson, P., Foody, G. M., Herold, M., Stehman, S. V., Woodcock, C. E., & Wulder, M. A. (2014). Good practices "
      "for estimating area and assessing accuracy of land change. Remote Sensing of Environment, 148, 42-57.",
      "10.1016/j.rse.2014.02.015", "Planned accuracy assessment"),
@@ -842,6 +1202,8 @@ WEB_SOURCES = [
      "Removing the +1000 offset from scenes after 25 Jan 2022"),
     ("Microsoft Planetary Computer: Sentinel-2 Level-2A collection.",
      "https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a", "Source of the satellite scenes"),
+    ("Meta and World Resources Institute. High Resolution Canopy Height Maps, version 2 (AWS Open Data).",
+     "https://registry.opendata.aws/dataforgood-fb-forestsv2/", "Tree height before planting (1 m)"),
     ("DeepForest pre-trained tree model (weecology/deepforest-tree).",
      "https://huggingface.co/weecology/deepforest-tree", "Model weights used"),
 ]
@@ -880,6 +1242,11 @@ def page_about():
   10,000 / (0.866 x s²); plus an allowance for replacing seedlings that die.
 - **Satellite trend**: Sentinel-2 NDVI (10 m), updated weekly. Compare the same season each year: the
   dry-season/rainy-season swing is larger than the year-to-year change.
+- **Satellite NDVI maps**: for each drone flight, the median NDVI of clear Sentinel-2 scenes within about 45 days,
+  at 10 m. The change map subtracts the two. They show patches of greening or drying, not single trees.
+- **Tree height before planting**: the Meta and World Resources Institute 1 m canopy height map. Over this site
+  it comes from satellite images of January 2020, so it shows the trees that stood before the 2022 planting and
+  cannot see seedlings. Tall tree tops are its local high points, 5 m or taller and 3 m apart.
 - **Species**: not identified. An ordinary colour camera cannot reliably tell species apart without labelled
   examples of each species from the field.
 
@@ -900,7 +1267,7 @@ references below and should be checked against field counts.
 {
     "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and young plants": page_trees,
     "Management zones": page_zones, "Planting planner": page_planner, "Satellite trend": page_satellite,
-    "Add a site": page_add_site, "About and methods": page_about,
+    "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
 }[page]()
 st.markdown('<div class="pm-foot">PlantMore · drone imagery analysed with open methods (see About and methods for '
             'references) · counts are estimates until checked against field plots.</div>', unsafe_allow_html=True)

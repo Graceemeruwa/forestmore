@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
 PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
-         "Planting planner", "Satellite trend", "Add a site", "About and methods"]
+         "Planting planner", "Satellite trend", "Downloads", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -155,3 +155,43 @@ def test_stale_helper_modules_are_reloaded():
             del sys.modules[m]
         sys.modules.update(saved)
         sys._plantmore_stamp = saved_stamp
+
+
+def test_ndvi_maps_and_change(at):
+    at.sidebar.radio[0].set_value("Satellite trend").run()
+    labels = [m.label for m in at.metric]
+    assert any(l.startswith("Mean NDVI, Nov 2022") for l in labels), labels
+    seg = [w for w in at.get("button_group") if w.key == "ndvi-view"][0]
+    seg.set_value("NDVI change").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "Mean NDVI change" in [m.label for m in at.metric]
+
+
+def test_trees_page_meta_baseline(at):
+    at.sidebar.radio[0].set_value("Trees and young plants").run()
+    assert any("2020" in w.value and "before the 2022" in w.value for w in at.warning)
+    labels = [m.label for m in at.metric]
+    assert "Tall tree tops (5 m and over)" in labels and "Larger trees already there" in labels
+    cols = list(at.dataframe[0].value.columns)
+    assert "Height before planting, 2020 (m)" in cols
+
+
+def test_downloads_build_pdf_and_zip(at):
+    import io
+    import zipfile
+
+    at.sidebar.radio[0].set_value("Downloads").run()
+    [b for b in at.button if b.key == "mk-pdf"][0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    pdf = at.session_state["pdf"]
+    assert pdf.startswith(b"%PDF")
+    pdfium = pytest.importorskip("pypdfium2")
+    assert len(pdfium.PdfDocument(pdf)) == 2
+    [b for b in at.button if b.key == "mk-zip"][0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    names = zipfile.ZipFile(io.BytesIO(at.session_state["zip"])).namelist()
+    for n in ("README.txt", "plantable.tif", "water.tif", "boundary.geojson", "zones.csv", "ndvi_2022-11.tif",
+              "before_planting_2020_meta_chm.tif"):
+        assert n in names, names
+    assert any(n.startswith("plants_") and n.endswith(".geojson") for n in names)
+    (Path("/tmp") / "bulletin_test.pdf").write_bytes(pdf)
