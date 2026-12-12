@@ -1,16 +1,16 @@
-== forests/v1/alsgedi_global_v6_float/
-folders: ['forests/v1/alsgedi_global_v6_float/', 'forests/v1/alsgedi_global_v6_float/chm/', 'forests/v1/alsgedi_global_v6_float/metadata/', 'forests/v1/alsgedi_global_v6_float/msk/']
-files: [('forests/v1/alsgedi_global_v6_float/', '0'), ('forests/v1/alsgedi_global_v6_float/CHM_acquisition_date.tif', '2014008198'), ('forests/v1/alsgedi_global_v6_float/tiles.geojson', '15167629')]
-  forests/v1/alsgedi_global_v6_float/chm/ sample: [('forests/v1/alsgedi_global_v6_float/chm/', '0'), ('forests/v1/alsgedi_global_v6_float/chm/001311332.tif', '21171908'), ('forests/v1/alsgedi_global_v6_float/chm/001311333.tif', '21709331'), ('forests/v1/alsgedi_global_v6_float/chm/001313101.tif', '21228820'), ('forests/v1/alsgedi_global_v6_float/chm/001313103.tif', '26261782')] subfolders: ['forests/v1/alsgedi_global_v6_float/chm/']
-  forests/v1/alsgedi_global_v6_float/metadata/ sample: [('forests/v1/alsgedi_global_v6_float/metadata/', '0'), ('forests/v1/alsgedi_global_v6_float/metadata/001311332.geojson', '319'), ('forests/v1/alsgedi_global_v6_float/metadata/001311333.geojson', '812705'), ('forests/v1/alsgedi_global_v6_float/metadata/001313101.geojson', '949'), ('forests/v1/alsgedi_global_v6_float/metadata/001313103.geojson', '222706')] subfolders: ['forests/v1/alsgedi_global_v6_float/metadata/']
-  forests/v1/alsgedi_global_v6_float/msk/ sample: [('forests/v1/alsgedi_global_v6_float/msk/', '0'), ('forests/v1/alsgedi_global_v6_float/msk/001313213.tif.msk', '6355987'), ('forests/v1/alsgedi_global_v6_float/msk/001313302.tif.msk', '6516261'), ('forests/v1/alsgedi_global_v6_float/msk/001313311.tif.msk', '6095791'), ('forests/v1/alsgedi_global_v6_float/msk/001313313.tif.msk', '6050549')] subfolders: ['forests/v1/alsgedi_global_v6_float/msk/']
-== forests/v2/global/dinov3_global_chm_v2_ml3/
-folders: ['forests/v2/global/dinov3_global_chm_v2_ml3/', 'forests/v2/global/dinov3_global_chm_v2_ml3/chm/', 'forests/v2/global/dinov3_global_chm_v2_ml3/metadata/']
-files: []
-  forests/v2/global/dinov3_global_chm_v2_ml3/chm/ sample: [] subfolders: ['forests/v2/global/dinov3_global_chm_v2_ml3/chm/']
-  forests/v2/global/dinov3_global_chm_v2_ml3/metadata/ sample: [] subfolders: ['forests/v2/global/dinov3_global_chm_v2_ml3/metadata/']
-match forests/v1/alsgedi_global_v6_float/chm/122220303 -> [('forests/v1/alsgedi_global_v6_float/chm/122220303.tif', '616913548')]
-match forests/v1/alsgedi_global_v6_float/metadata/122220303 -> [('forests/v1/alsgedi_global_v6_float/metadata/122220303.geojson', '56232762')]
-match forests/v2/global/dinov3_global_chm_v2_ml3/chm/1222203031 -> []
-match forests/v2/global/dinov3_global_chm_v2_ml3/1222203031 -> []
-v2 scan pages 40 hits ['forests/v2/global/dinov3_global_chm_v2_ml3/chm/0122220303.tif']
+== v1
+exists forests/v1/alsgedi_global_v6_float/chm/122220303.tif 616913548
+exists forests/v1/alsgedi_global_v6_float/metadata/122220303.geojson 56232762
+crs EPSG:3857 res (1.1943285669558792, 1.1943285669558783) dtype ('uint8',) nodata None size 65536 65536 tags {'UNITS': 'METERS', 'AREA_OR_POINT': 'Area'}
+columns ['acq_date', 'geometry'] rows 31
+rows over site 1
+     acq_date
+15 2020-01-03
+== v2
+exists forests/v2/global/dinov3_global_chm_v2_ml3/chm/1222203031.tif 295709041
+exists forests/v2/global/dinov3_global_chm_v2_ml3/metadata/1222203031.geojson 16691328
+crs EPSG:3857 res (1.1943285669558783, 1.1943285669558747) dtype ('uint8',) nodata None size 32768 32768 tags {'AREA_OR_POINT': 'Area'}
+columns ['acq_date', 'geometry'] rows 13
+rows over site 1
+    acq_date
+5 2020-01-03
