@@ -44,9 +44,9 @@ section[data-testid="stSidebar"] div[role="radiogroup"] label:hover { background
 /* metric cards */
 div[data-testid="stMetric"] { background: var(--pm-card); border: 1px solid var(--pm-line);
            border-radius: var(--pm-radius); padding: 14px 16px; box-shadow: var(--pm-shadow); }
-div[data-testid="stMetricLabel"] p { font-size: .82rem; color: var(--pm-muted); font-weight: 600;
+[data-testid="stMetricLabel"] p { font-size: .82rem; color: var(--pm-muted); font-weight: 600;
            text-transform: none; }
-div[data-testid="stMetricValue"] { color: var(--pm-ink); font-weight: 750; }
+[data-testid="stMetricValue"] { color: var(--pm-ink); font-weight: 750; }
 
 /* panels: maps, charts, tables */
 iframe[title="streamlit_folium.st_folium"] { border-radius: var(--pm-radius); box-shadow: var(--pm-shadow);
@@ -82,10 +82,11 @@ div[data-testid="stSegmentedControl"] button { border-radius: 10px; }
   .pm-title { font-size: 1.35rem; }
   .pm-sub { font-size: .85rem; }
   div[data-testid="stMetric"] { padding: 10px 12px; }
-  div[data-testid="stMetricValue"] { font-size: 1.45rem; }
-  div[data-testid="stMetricLabel"] p { font-size: .76rem; }
-  div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] * { white-space: normal !important;
-           overflow: visible !important; text-overflow: clip !important; }
+  [data-testid="stMetricValue"] { font-size: 1.45rem; }
+  [data-testid="stMetricLabel"] p { font-size: .76rem; }
+  [data-testid="stMetricLabel"] [data-testid="stMarkdownContainer"],
+  [data-testid="stMetricLabel"] p { white-space: normal !important; overflow: visible !important;
+           text-overflow: clip !important; line-height: 1.25; }
   /* two cards per row instead of one long column */
   div[data-testid="stHorizontalBlock"]:has(> div div[data-testid="stMetric"]) { flex-wrap: wrap; gap: .5rem; }
   div[data-testid="stHorizontalBlock"]:has(> div div[data-testid="stMetric"]) > div[data-testid="stColumn"] {

@@ -105,6 +105,17 @@ def site_title(key: str) -> str:
     return SITE_NAMES.get(key, key)
 
 
+def site_setting(key: str, name: str):
+    """A setting from sites/<key>/site.yaml (e.g. which flights to show), or None."""
+    import yaml as _yaml
+
+    p = ROOT / "sites" / key / "site.yaml"
+    try:
+        return (_yaml.safe_load(p.read_text()) or {}).get(name) if p.exists() else None
+    except Exception:
+        return None
+
+
 @st.cache_resource(show_spinner="Loading drone results...")
 def get_site(site_key: str, boundary_bytes: bytes | None, boundary_name: str | None):
     rdir = RESULTS / site_key
@@ -292,7 +303,7 @@ if not site.inside.any() or all(not np.isfinite(site.cover[f]).any() for f in si
     st.error("The uploaded boundary does not overlap any drone flight.")
     st.stop()
 
-flights = site.flights
+flights = S.select_flights(site.flights, site_setting(site_key, "flights"))
 dry_flight, has_dry = S.pick_dry_flight(flights)
 with st.sidebar:
     st.markdown("**Select years**")
@@ -401,26 +412,17 @@ def kpis():
     n_big = None if big is None else len(big)
     n_young = None if young is None else len(young)
     total = None if n_big is None and n_young is None else (n_big or 0) + (n_young or 0)
-    wet = latest_wet()
-    dry_s = S.site_summary(site, dry_flight)
-    c = st.columns(3) + st.columns(3)
+    c = st.columns(4)
     c[0].metric("Trees and young plants", "pending" if total is None else f"{total:,}",
                 help=f"From the {label(dry_flight)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
                      "trees and seedlings. Uncalibrated estimate; see the Trees and young plants page.")
-    c[1].metric("Green cover, dry season", f"{dry_s['green_cover_pct_of_land']}%" if has_dry else "-",
-                help=f"Share of land (water excluded) that is green in the {label(dry_flight)} flight. "
-                     "In the dry season grass is brown, so this is mostly trees and shrubs.")
-    c[2].metric("Green cover, wet season",
-                f"{S.site_summary(site, wet)['green_cover_pct_of_land']}%" if wet else "-",
-                help=(f"Share of land that is green in the {label(wet)} flight. In the rains grass is green too."
-                      if wet else "No wet-season flight yet."))
-    c[3].metric("Greenness score", f"{summ_a['exg_median']:.2f}" if summ_a["exg_median"] is not None else "-",
+    c[1].metric("Greenness score", f"{summ_a['exg_median']:.2f}" if summ_a["exg_median"] is not None else "-",
                 help=f"Median Excess Green index of land in the {label(flight_a)} flight. Relative greenness from an "
                      "ordinary colour camera, not NDVI.")
-    c[4].metric("Plantable area", f"{plant_ha:.1f} ha",
+    c[2].metric("Plantable area", f"{plant_ha:.1f} ha",
                 help=f"Open ground in the {label(dry_flight)} flight, away from water and at least 1.5 m from any "
                      "detected tree or seedling.")
-    c[5].metric("Seedlings needed", f"{seedlings:,}", help="To fill the plantable area at 3 x 3 m spacing, plus "
+    c[3].metric("Seedlings needed", f"{seedlings:,}", help="To fill the plantable area at 3 x 3 m spacing, plus "
                 "15% to replace seedlings that die. Change this in the Planting planner.")
 
 

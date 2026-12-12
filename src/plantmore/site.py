@@ -407,6 +407,18 @@ def site_summary(site: Site, flight: str) -> dict:
     }
 
 
+def select_flights(flights: list[str], wanted) -> list[str]:
+    """Flights to show: those in `wanted` (a list of YYYY-MM) that exist, else all.
+
+    Lets a site compare like with like (e.g. only the dry-season flights Nov 2022 and Dec 2026)
+    without deleting other results.
+    """
+    if not wanted:
+        return list(flights)
+    keep = [f for f in flights if f in {str(w) for w in wanted}]
+    return keep or list(flights)
+
+
 def pick_dry_flight(flights: list[str]) -> tuple[str, bool]:
     """Latest dry-season flight, else latest flight. Returns (flight, is_dry)."""
     dry = [f for f in flights if season(f) == "dry"]

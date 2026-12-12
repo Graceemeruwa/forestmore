@@ -177,3 +177,11 @@ def test_disks_paint_codes_and_clip_at_edges():
     m = S.disks([(X0 + 0.25, Y0 - 0.25)], [1.0], g, out=m, code=2)  # corner, clipped
     assert m[0, 0] == 2 and m[10, 10] == 1
     assert S.disks([], 1.0, g).sum() == 0
+
+
+def test_select_flights():
+    fl = ["2022-02", "2022-05", "2022-11", "2026-12"]
+    assert S.select_flights(fl, None) == fl
+    assert S.select_flights(fl, ["2022-11", "2026-12"]) == ["2022-11", "2026-12"]
+    assert S.select_flights(fl, ["2022-11", "2026-12", "2030-01"]) == ["2022-11", "2026-12"]
+    assert S.select_flights(fl, ["1999-01"]) == fl   # nothing matches: show everything rather than nothing

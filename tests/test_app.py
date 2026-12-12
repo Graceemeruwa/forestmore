@@ -37,11 +37,8 @@ def test_page_runs(at, page):
 def test_overview_metrics(at):
     at.sidebar.radio[0].set_value("Overview").run()
     labels = [m.label for m in at.metric]
-    assert labels[:6] == ["Trees and young plants", "Green cover, dry season", "Green cover, wet season",
-                          "Greenness score", "Plantable area", "Seedlings needed"]
-    dry = [m for m in at.metric if m.label == "Green cover, dry season"][0].value
-    wet = [m for m in at.metric if m.label == "Green cover, wet season"][0].value
-    assert float(dry.rstrip("%")) < float(wet.rstrip("%"))
+    assert labels[:4] == ["Trees and young plants", "Greenness score", "Plantable area", "Seedlings needed"]
+    assert not any(l.startswith("Green cover") for l in labels)
     plant = [m for m in at.metric if m.label == "Plantable area"][0].value
     assert plant.endswith("ha") and float(plant.split()[0]) > 0
 
