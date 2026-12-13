@@ -1,0 +1,29 @@
+name: tmp inventory
+on:
+  push:
+    branches: [tmp-inventory]
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q gdown openpyxl pandas
+      - name: Download spreadsheets from the site's Drive folder
+        run: |
+          python - <<'PY'
+          import gdown, pathlib
+          files = gdown.download_folder(id="1yJ2Q4VAdGaRWD6TsIl6d49wZLxFL_zMO", skip_download=True, quiet=True)
+          pathlib.Path("out").mkdir()
+          for f in files:
+              print(f.path, f.id)
+              if f.path.lower().endswith((".xlsx", ".xls", ".csv")):
+                  gdown.download(f"https://drive.google.com/uc?id={f.id}", "out/" + f.path.split("/")[-1], quiet=True)
+          PY
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inventory
+          path: out/
+          retention-days: 1
