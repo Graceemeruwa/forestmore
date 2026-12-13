@@ -90,7 +90,8 @@ def inspect(dem_path, results_dir, flight: str | None = None, log=print) -> dict
     gp = info["above_ground_estimate_green_p50_p90_p99_m"]
     op = info["above_ground_estimate_open_p50_p90_p99_m"]
     if gp and op:
-        surface = gp[1] >= 3.0 and gp[1] - (op[1] if op else 0) >= 1.5
+        # surface model: green ground stands clearly above the ground estimate, open ground does not
+        surface = gp[0] - op[0] >= 1.0 and gp[1] >= 3.0
         info["kind"] = "surface model (DSM): tops of trees" if surface else "terrain model (DTM): bare ground"
     with rasterio.open(out / "elevation_05m.tif", "w", driver="GTiff", width=g.shape[1], height=g.shape[0], count=1,
                        dtype="float32", crs=g.crs, transform=g.transform, nodata=float("nan"),
