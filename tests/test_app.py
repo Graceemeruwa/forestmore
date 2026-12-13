@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
 PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
-         "Planting planner", "Satellite trend", "Downloads", "Add a site", "About and methods"]
+         "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -43,14 +43,13 @@ def test_overview_metrics(at):
     assert plant.endswith("ha") and float(plant.split()[0]) > 0
 
 
-def test_change_season_warning(at):
+def test_only_same_season_flights_shown(at):
+    """Awba is set to compare Nov 2022 with Dec 2026 only (sites/awba/site.yaml 'flights')."""
     at.sidebar.radio[0].set_value("Change analysis").run()
     fa = at.sidebar.selectbox(key="fa")
     fb = at.sidebar.selectbox(key="fb")
-    fa.set_value("2022-11").run()
-    fb.set_value("2022-05").run()
-    assert any("different seasons" in w.value for w in at.warning)
-    fb.set_value("2022-02").run()
+    assert list(fa.options) == ["Dec 2026 (dry season)", "Nov 2022 (dry season)"][::-1]
+    assert fa.value == "2026-12" and fb.value == "2022-11"
     assert not any("different seasons" in w.value for w in at.warning)
 
 
@@ -119,7 +118,7 @@ def test_zones_marked_temporary(at):
 
 
 def test_satellite_seasonal_table(at):
-    at.sidebar.radio[0].set_value("Satellite trend").run()
+    at.sidebar.radio[0].set_value("Vegetation trend").run()
     if not (RESULTS / "s2_ndvi.csv").exists():
         pytest.skip("no satellite series")
     cmp = at.dataframe[0].value
@@ -158,7 +157,7 @@ def test_stale_helper_modules_are_reloaded():
 
 
 def test_ndvi_maps_and_change(at):
-    at.sidebar.radio[0].set_value("Satellite trend").run()
+    at.sidebar.radio[0].set_value("Vegetation trend").run()
     labels = [m.label for m in at.metric]
     assert any(l.startswith("Mean NDVI, Nov 2022") for l in labels), labels
     seg = [w for w in at.get("button_group") if w.key == "ndvi-view"][0]

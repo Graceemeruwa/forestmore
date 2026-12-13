@@ -7,3 +7,6 @@ imagery:
     Awba_dam.tif: 2026-12
 created: '2026-12-08'
 previous_imagery: https://drive.google.com/drive/folders/1WcmgbjRqn4mLZYa-nXBeHsW85cRUCqN-
+flights:                      # flights shown in the app (same season, for a fair comparison)
+- 2022-11
+- 2026-12

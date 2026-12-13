@@ -58,7 +58,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         "exg_median": "Greenness score"}
 PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
-         "Planting planner", "Satellite trend", "Downloads", "Add a site", "About and methods"]
+         "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="PlantMore - plantation monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
@@ -819,7 +819,7 @@ def page_planner():
 
 
 def page_satellite():
-    st.subheader("Satellite trend (Sentinel-2)")
+    st.subheader("Vegetation trend (Sentinel-2)")
     df = get_s2(site_key)
     if df is None:
         st.info("The satellite series has not been downloaded yet. It updates weekly.")
@@ -1240,7 +1240,7 @@ def page_about():
   detected tree or seedling. Roads, paths and buildings inside the boundary are not separated yet.
 - **Seedlings**: square spacing s gives 10,000 / s² per hectare (3 x 3 m = 1,111); triangular gives
   10,000 / (0.866 x s²); plus an allowance for replacing seedlings that die.
-- **Satellite trend**: Sentinel-2 NDVI (10 m), updated weekly. Compare the same season each year: the
+- **Vegetation trend**: Sentinel-2 NDVI (10 m), updated weekly. Compare the same season each year: the
   dry-season/rainy-season swing is larger than the year-to-year change.
 - **Satellite NDVI maps**: for each drone flight, the median NDVI of clear Sentinel-2 scenes within about 45 days,
   at 10 m. The change map subtracts the two. They show patches of greening or drying, not single trees.
@@ -1266,7 +1266,7 @@ references below and should be checked against field counts.
 
 {
     "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and young plants": page_trees,
-    "Management zones": page_zones, "Planting planner": page_planner, "Satellite trend": page_satellite,
+    "Management zones": page_zones, "Planting planner": page_planner, "Vegetation trend": page_satellite,
     "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
 }[page]()
 st.markdown('<div class="pm-foot">PlantMore · drone imagery analysed with open methods (see About and methods for '
