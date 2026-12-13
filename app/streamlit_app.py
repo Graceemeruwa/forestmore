@@ -70,7 +70,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         "exg_median": "Greenness score"}
-PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
+PAGES = ["Overview", "Map", "Change analysis", "Management zones",
          "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="PlantMore - plantation monitoring", page_icon="🌱", layout="wide",
@@ -468,54 +468,11 @@ def ndvi_overlay(key: tuple, _arr, _grid, change: bool = False):
         return render.ramp_overlay(_arr, _grid, render.CHANGE_RAMP, -0.3, 0.3)
     return render.ramp_overlay(_arr, _grid, render.NDVI_RAMP, 0.0, 0.9)
 
-
-@st.cache_data(show_spinner=False)
-def get_chm(site_key: str, cache_key: str):
-    """(canopy height array, grid, info, tree tops) from the Meta/WRI 1 m map, or None."""
-    import json as _json
-
-    p = RESULTS / site_key / "meta_chm.tif"
-    if not p.exists():
-        return None
-    a, g = _read_native(p)
-    info = _json.loads((RESULTS / site_key / "meta_chm.json").read_text())
-    tops = pd.read_csv(RESULTS / site_key / "meta_treetops.csv")
-    r, c = S._xy_to_rc(tops[["x", "y"]].to_numpy(), g)
-    ok = (r >= 0) & (r < g.shape[0]) & (c >= 0) & (c < g.shape[1])
-    keep = np.zeros(len(tops), bool)
-    keep[ok] = np.isfinite(a[r[ok], c[ok]])
-    return a, g, info, tops[keep].reset_index(drop=True)
-
-
-@st.cache_data(show_spinner=False)
-def chm_overlay(key: tuple, _arr, _grid):
-    return render.ramp_overlay(_arr, _grid, render.HEIGHT_RAMP, 2, 25, hide_below=2)
-
-
-def height_at(xy: np.ndarray, chm, g, radius_m: float = 2.0) -> np.ndarray:
-    """Tallest canopy-height value within radius_m of each point (NaN outside the map)."""
-    from scipy import ndimage as ndi
-
-    k = max(1, int(round(radius_m / g.res)))
-    mx = ndi.maximum_filter(np.nan_to_num(chm, nan=-1), size=2 * k + 1)
-    r, c = S._xy_to_rc(xy, g)
-    ok = (r >= 0) & (r < g.shape[0]) & (c >= 0) & (c < g.shape[1])
-    out = np.full(len(xy), np.nan)
-    out[ok] = mx[r[ok], c[ok]]
-    out[out < 0] = np.nan
-    return out
-
-
 def legend_bar(ramp, left: str, right: str, title: str):
     st.markdown(f'<div class="pm-legend"><div class="pm-legend-title">{title}</div>'
                 f'<div class="pm-legend-bar" style="background:{render.ramp_css(ramp)}"></div>'
                 f'<div class="pm-legend-ends"><span>{left}</span><span>{right}</span></div></div>',
                 unsafe_allow_html=True)
-
-
-def chm_date(info) -> str:
-    d = (info.get("imagery_dates") or ["unknown date"])
-    return ", ".join(pd.Timestamp(x).strftime("%-d %b %Y") if x[:2] in ("19", "20") else x for x in d)
 
 
 # ------------------------------------------------------------------ pages
@@ -562,7 +519,7 @@ def plant_card(col, f):
         return
     col.metric("Trees and young plants", "pending" if total is None else f"{total:,}",
                help=f"From the {label(f)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
-                    "trees and seedlings. Uncalibrated estimate; see the Trees and young plants page.")
+                    "trees and seedlings. Uncalibrated estimate. Every plant, with latitude and longitude, is in Downloads.")
 
 
 def kpis():
@@ -759,126 +716,6 @@ def page_change():
     st.dataframe(pd.DataFrame(rows)[["flight", "season", "land_ha", "water_ha", "green_cover_ha",
                                      "green_cover_pct_of_land", "exg_median"]].rename(columns=NICE), hide_index=True,
                  use_container_width=True)
-
-
-def page_trees():
-    st.subheader("Trees and young plants")
-    f = st.selectbox("Flight", flights, index=flights.index(dry_flight), format_func=label)
-    big, young = plants_for(f)
-    if big is None and young is None:
-        st.info("Tree detection has not run for this flight yet.")
-        return
-    if S.season(f) == "wet":
-        st.warning("Wet-season flight: everything is green, so young plants merge with the grass and green "
-                   "undergrowth looks like tree crowns. Use a dry-season flight for counts.")
-    big = big if big is not None else pd.DataFrame(columns=["x", "y", "lon", "lat", "score", "crown_w_m", "crown_h_m"])
-    young = young if young is not None else pd.DataFrame(columns=["x", "y", "lon", "lat", "crown_diameter_m"])
-    land_ha = S.site_summary(site, f)["land_ha"]
-    total = len(big) + len(young)
-    earlier, xy = plant_xy_earlier(f)
-    if closed_canopy(f) and earlier is not None:
-        n = under_canopy(xy, f)
-        st.info(f"**The canopy has closed in {label(f)}** ({S.site_summary(site, f)['green_cover_pct_of_land']:.0f}% "
-                f"of the land is green). Crowns now touch, so plants can no longer be counted one by one: the "
-                f"detections below are a minimum, not a fall in numbers. Of the {len(xy):,} trees and young plants "
-                f"mapped in {label(earlier)}, **{n:,} ({100 * n / len(xy):.0f}%)** stand where the canopy is green "
-                f"in {label(f)}. A true count needs a surface height model from the drone survey or field plots.")
-        c = st.columns(4)
-        c[0].metric(f"{label(earlier).split(' (')[0]} plants under canopy", f"{n:,}", f"{100 * n / len(xy):.0f}%",
-                    delta_color="off")
-        c[1].metric("Larger crowns detected (minimum)", f"{len(big):,}")
-        c[2].metric("Separate young plants (minimum)", f"{len(young):,}")
-        c[3].metric("Green cover of land", f"{S.site_summary(site, f)['green_cover_pct_of_land']:.0f}%")
-    else:
-        c = st.columns(4)
-        c[0].metric("Larger trees", f"{len(big):,}", help="Crowns found by the tree detector (mostly over 1.5 m across).")
-        c[1].metric("Young trees and seedlings", f"{len(young):,}" if get_young(site_key, f) is not None else "pending",
-                    help="Small, round, strongly green crowns about 0.45-2.3 m across, found on the full-detail image.")
-        c[2].metric("Total", f"{total:,}")
-        c[3].metric("Per hectare of land", f"{total / land_ha:.0f}" if land_ha else "-")
-    chm = get_chm(site_key, f"{site_key}-{boundary_name}")
-    m = base_map(site, 560)
-    add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
-    if chm is not None:
-        add_overlay(m, chm_overlay((site_key, boundary_name), chm[0], chm[1]),
-                    f"Tree height before planting ({chm_date(chm[2])}, Meta 1 m map)", show=False, opacity=0.8)
-        add_tall_trees(m, chm[3], chm_date(chm[2]))
-    add_plants(m, f, show=True)
-    add_trees(m, big, show=False)
-    add_boundary(m, boundary_gdf)
-    show_map(m, key="trees-map", height=560)
-    st.caption("Yellow = larger trees, pink = young trees and seedlings, drawn at their crown size. Zoom in to see "
-               "individual plants. Turn on 'Larger trees' in the layer list to hover over a tree for its details; "
-               "every plant's position is in the table below.")
-    old_h = height_at(big[["x", "y"]].to_numpy(float), chm[0], chm[1]) if chm is not None and len(big) else np.full(len(big), np.nan)
-    table = pd.concat([
-        pd.DataFrame({"Type": "Larger tree", "Latitude": big["lat"], "Longitude": big["lon"],
-                      "Crown across, east-west (m)": big["crown_w_m"], "Crown across, north-south (m)": big["crown_h_m"],
-                      "Confidence": big["score"], "Height before planting, 2020 (m)": old_h}),
-        pd.DataFrame({"Type": "Young tree or seedling", "Latitude": young["lat"], "Longitude": young["lon"],
-                      "Crown across, east-west (m)": young["crown_diameter_m"],
-                      "Crown across, north-south (m)": young["crown_diameter_m"], "Confidence": np.nan}),
-    ], ignore_index=True)
-    st.dataframe(table, hide_index=True, use_container_width=True, height=280)
-    st.download_button("Download all plants with latitude and longitude (CSV)", table.to_csv(index=False),
-                       f"plants_{site_key}_{f}.csv", "text/csv")
-    if len(table):
-        fig = px.histogram(table, x="Crown across, east-west (m)", color="Type", nbins=40, title="Crown size",
-                           color_discrete_map={"Larger tree": "#d4b800", "Young tree or seedling": "#e040c0"})
-        fig.update_yaxes(title_text="Number of plants")
-        fig.update_layout(height=280, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=-0.3))
-        st.plotly_chart(fig, use_container_width=True)
-    if chm is not None:
-        meta_section(chm, old_h)
-    with st.expander("What do confidence and crown size mean?"):
-        st.markdown(f"""
-- **Confidence** (larger trees only) is how sure the tree detector is that a box is a tree crown, from 0 to 1.
-  It is not an accuracy percentage. Only crowns with confidence {min_score:.1f} or more are counted, the usual
-  cut-off for this detector (Weinstein et al. 2020).
-- **Crown size** is the width of the crown seen from above, measured east-west and north-south. It is not the
-  tree's height: height needs elevation data (a surface model), which these flights do not have.
-- **Young trees and seedlings** are found separately on the full-detail (3 cm) image as small, round, strongly
-  green crowns on open ground. Weeds of the same size and shape can be counted, and plants touching larger
-  bushes are missed. Plants already counted as larger trees are not counted again.
-- Counts are estimates until compared with hand counts in a few sample plots.
-""")
-
-
-def add_tall_trees(m, tops: pd.DataFrame, when: str):
-    fg = folium.FeatureGroup(name=f"Tall trees before planting ({len(tops):,}, Meta 1 m map)", show=False)
-    for r in tops.itertuples():
-        folium.CircleMarker([r.lat, r.lon], radius=4, weight=1.5, color="#00e5ff", fill=True, fill_opacity=0.6,
-                            tooltip=f"tree top about {r.height_m:.0f} m tall in {when}").add_to(fg)
-    fg.add_to(m)
-
-
-def meta_section(chm, old_h):
-    a, g, info, tops = chm
-    when = chm_date(info)
-    st.markdown("**Individual tall trees from the Meta 1 m canopy height map**")
-    st.warning(f"The Meta map over this site was made from satellite images taken on **{when}**, before the 2022 "
-               "planting. It shows the trees that were already there, not the planted seedlings, and it cannot see "
-               "plants under about 2 m. Use it as a 'before' picture.")
-    ok = np.isfinite(old_h)
-    pre = int((old_h[ok] >= 5).sum())
-    c = st.columns(4)
-    c[0].metric("Tall tree tops (5 m and over)", f"{len(tops):,}", help="Highest points of the canopy height map, "
-                "at least 3 m apart. One point is roughly one large tree; clumps can hide several trees.")
-    c[1].metric("Tallest", f"{np.nanmax(a):.0f} m")
-    c[2].metric("Ground under trees over 5 m", f"{100 * np.nansum(a >= 5) / np.isfinite(a).sum():.0f}%")
-    c[3].metric("Larger trees already there", f"{pre:,} of {int(ok.sum()):,}",
-                help="Larger trees found by the drone whose spot already had canopy 5 m or taller in the Meta map: "
-                     "probably older trees, not new planting.")
-    with st.expander("How the Meta map is made and how far to trust it"):
-        st.markdown(f"""
-- Meta and the World Resources Institute estimated tree height for the whole world at 1 m from very high-resolution
-  satellite photos, with a model trained on airborne laser (lidar) heights ({info.get('source', 'CHMv2')}).
-- For the first version, the authors report an average error of about 2.8 m in tree height (Tolan et al. 2024).
-  Errors are larger for single small trees, so the map is best for tall trees and for where canopy is.
-- Tree tops here are local high points of the map, at least 5 m tall and 3 m apart. Neighbouring crowns of the same
-  height can merge into one point.
-- 'Height before planting' in the table below is the tallest map value within 2 m of each larger tree.
-""")
 
 
 def page_zones():
@@ -1407,7 +1244,7 @@ below; their accuracy is measured against field counts.
 
 
 {
-    "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and young plants": page_trees,
+    "Overview": page_overview, "Map": page_map, "Change analysis": page_change,
     "Management zones": page_zones, "Planting planner": page_planner, "Vegetation trend": page_satellite,
     "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
 }[page]()

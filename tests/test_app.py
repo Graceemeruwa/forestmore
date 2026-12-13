@@ -11,7 +11,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
-PAGES = ["Overview", "Map", "Change analysis", "Trees and young plants", "Management zones",
+PAGES = ["Overview", "Map", "Change analysis", "Management zones",
          "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
@@ -85,22 +85,6 @@ def test_planner_numbers_follow_spacing(at):
     b = float([m for m in at.metric if m.label == "Plantable area"][0].value.split()[0])
     assert b < a          # wider spacing keeps new planting further from existing plants
     sp.set_value(3.0).run()
-
-
-def test_trees_page_table_has_coordinates(at):
-    at.sidebar.radio[0].set_value("Trees and young plants").run()
-    labels = [m.label for m in at.metric]
-    # Dec 2026: closed canopy, so plants of Nov 2022 under canopy and minimum detections
-    assert labels[:4] == ["Nov 2022 plants under canopy", "Larger crowns detected (minimum)",
-                          "Separate young plants (minimum)", "Green cover of land"]
-    assert any("canopy has closed" in i.value for i in at.info)
-    at.selectbox[0].set_value("2022-11").run()
-    labels = [m.label for m in at.metric]
-    assert labels[:4] == ["Larger trees", "Young trees and seedlings", "Total", "Per hectare of land"]
-    df = at.dataframe[0].value
-    assert {"Type", "Latitude", "Longitude", "Crown across, east-west (m)", "Confidence"} <= set(df.columns)
-    if len(df):
-        assert df["Latitude"].between(7.43, 7.45).all() and df["Longitude"].between(3.88, 3.90).all()
 
 
 def test_no_sliders_anywhere(at):
@@ -190,15 +174,6 @@ def test_ndvi_maps_and_change(at):
     seg.set_value("NDVI change").run()
     assert not at.exception, [e.value for e in at.exception]
     assert "Mean NDVI change" in [m.label for m in at.metric]
-
-
-def test_trees_page_meta_baseline(at):
-    at.sidebar.radio[0].set_value("Trees and young plants").run()
-    assert any("2020" in w.value and "before the 2022" in w.value for w in at.warning)
-    labels = [m.label for m in at.metric]
-    assert "Tall tree tops (5 m and over)" in labels and "Larger trees already there" in labels
-    cols = list(at.dataframe[0].value.columns)
-    assert "Height before planting, 2020 (m)" in cols
 
 
 def test_downloads_build_pdf_and_zip(at):
