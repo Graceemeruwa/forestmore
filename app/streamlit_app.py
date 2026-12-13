@@ -522,20 +522,37 @@ def plant_card(col, f):
                     "trees and seedlings. Uncalibrated estimate. Every plant, with latitude and longitude, is in Downloads.")
 
 
-def kpis():
-    plant = plantable_now()
+def card_flight() -> str:
+    """The flight the cards describe: the one shown in the map view, else the selected flight."""
+    view = st.session_state.get(f"view-{page}")
+    for f in (flight_a, flight_b):
+        if view == label(f):
+            return f
+    return flight_a
+
+
+def kpis(f=None):
+    f = f or flight_a
+    other = flight_b if f == flight_a else flight_a
+    dry, _ = S.pick_dry_flight([x for x in flights if x <= f] or flights)
+    plant = _plantable((site_key, boundary_name, dry, 30, 15, 100, 1.5, min_score),
+                       site, dry, 30, 15, 100, 1.5, all_plant_xy(dry))
     plant_ha = float(plant.sum() * site.grid.cell_ha)
     seedlings = planner.seedlings_needed(plant_ha, 3.0, "square", 0.15)["total"]
-    summ_b = S.site_summary(site, flight_b)
+    summ, summ_o = S.site_summary(site, f), S.site_summary(site, other)
+    show_delta = other != f and other < f and summ_o["exg_median"] is not None
+    if f != flight_a:
+        st.markdown(f'<p class="pm-note">Figures below are for <b>{label(f)}</b>, the flight shown in the map.</p>',
+                    unsafe_allow_html=True)
     c = st.columns(4)
-    plant_card(c[0], dry_flight)
-    c[1].metric("Greenness score", f"{summ_a['exg_median']:.2f}" if summ_a["exg_median"] is not None else "-",
-                None if flight_b == flight_a or summ_b["exg_median"] is None else
-                f"{summ_a['exg_median'] - summ_b['exg_median']:+.2f} since {label(flight_b).split(' (')[0]}",
-                help=f"Median Excess Green index of land in the {label(flight_a)} flight. Relative greenness from an "
+    plant_card(c[0], dry)
+    c[1].metric("Greenness score", f"{summ['exg_median']:.2f}" if summ["exg_median"] is not None else "-",
+                f"{summ['exg_median'] - summ_o['exg_median']:+.2f} since {label(other).split(' (')[0]}" if show_delta
+                else None,
+                help=f"Median Excess Green index of land in the {label(f)} flight. Relative greenness from an "
                      "ordinary colour camera, not NDVI.")
     c[2].metric("Plantable area", f"{plant_ha:.1f} ha",
-                help=f"Open ground in the {label(dry_flight)} flight, away from water and at least 1.5 m from any "
+                help=f"Open ground in the {label(dry)} flight, away from water and at least 1.5 m from any "
                      "detected tree or seedling.")
     c[3].metric("Seedlings needed", f"{seedlings:,}", help="To fill the plantable area at 3 x 3 m spacing, plus "
                 "15% to replace seedlings that die. Change this in the Planting planner.")
@@ -687,7 +704,7 @@ def cover_donut():
 
 
 def page_overview():
-    kpis()
+    kpis(card_flight())
     map_tabs()
     a, b = st.columns(2)
     with a:

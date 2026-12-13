@@ -214,3 +214,18 @@ def test_new_results_clear_cached_data(monkeypatch):
         assert cleared, "changed site files should clear the cache"
     finally:
         marker.unlink(missing_ok=True)
+
+
+def test_cards_follow_map_view(at):
+    at.sidebar.radio[0].set_value("Overview").run()
+    seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
+    seg.set_value("Nov 2022 (dry season)").run()
+    labels = [m.label for m in at.metric]
+    values = [m.value for m in at.metric]
+    assert labels[0] == "Trees and young plants" and values[0] == "10,302"
+    assert values[1] == "0.08" and values[2] == "4.8 ha"
+    seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
+    seg.set_value("Dec 2026 (dry season)").run()
+    assert at.metric[0].label == "Nov 2022 plants still under canopy" and at.metric[2].value == "0.8 ha"
+    seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
+    seg.set_value("Slide to compare").run()
