@@ -4,7 +4,7 @@ Drone (UAV) monitoring for tree-planting sites. Put orthomosaics in a Google Dri
 folder; GitHub processes each new flight automatically and the web app shows the
 results. Upload any site boundary in the app to get the figures for that area.
 
-First site: Awba Dam replanting area, University of Ibadan, Oyo State, Nigeria
+First site: Awba Dam Rehabilitation Site, University of Ibadan, Oyo State, Nigeria
 (RGB flights Feb, May, Aug and Nov 2022; more flights are picked up automatically).
 
 ## What it produces

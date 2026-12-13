@@ -63,7 +63,7 @@ from plantmore.aoi import load_boundary  # noqa: E402
 
 RESULTS = ROOT / "results"
 DEFAULT_SITE = "awba"
-SITE_NAMES = {"awba": "Awba Dam replanting site, University of Ibadan"}
+SITE_NAMES = {"awba": "Awba Dam Rehabilitation Site, University of Ibadan"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "water_ha": "Water (ha)",
         "land_ha": "Land (ha)", "green_cover_pct": "Green cover (%)", "plantable_ha": "Plantable (ha)",
