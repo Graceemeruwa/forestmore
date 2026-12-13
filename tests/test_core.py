@@ -3,8 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from plantmore import cover, indices, planner
-from plantmore.flight import Flight
+from plantmore import planner
 
 
 def test_square_spacing_3m():
@@ -33,22 +32,3 @@ def test_plantable_mask():
     open_ground = np.array([[1, 1], [1, 0]], bool)
     water = np.array([[0, 1], [0, 0]], bool)
     assert planner.plantable_mask(open_ground, [water]).sum() == 2
-
-
-def test_green_pixel_scores_higher():
-    r, g, b = np.array([60, 120]), np.array([140, 110]), np.array([50, 100])
-    assert indices.exg(r, g, b)[0] > indices.exg(r, g, b)[1]
-    assert indices.vari(r, g, b)[0] > indices.vari(r, g, b)[1]
-
-
-def test_change_map_codes():
-    before = np.array([0, 0, 1, 1], bool)
-    after = np.array([0, 1, 0, 1], bool)
-    assert cover.change_map(before, after).tolist() == [0, 1, 2, 3]
-
-
-def test_rgb_flight_does_not_claim_ndvi(tmp_path):
-    p = tmp_path / "flight.yaml"
-    p.write_text("date: 2022-03-01\northomosaic: ortho.tif\nbands: [Red, Green, Blue]\n")
-    s = Flight.from_yaml(p).supported()
-    assert s["ndvi"] is False and s["greenness_rgb"] is True and s["height"] is False

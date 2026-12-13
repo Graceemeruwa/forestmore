@@ -12,7 +12,7 @@ from rasterio.enums import ColorInterp  # noqa: E402
 from rasterio.transform import from_origin  # noqa: E402
 
 from plantmore.cli import main  # noqa: E402
-from plantmore.process import common_boundary, export_app_layers, process_flight  # noqa: E402
+from plantmore.process import export_app_layers, process_flight  # noqa: E402
 
 GREEN = (60, 160, 50)
 BROWN = (150, 120, 90)

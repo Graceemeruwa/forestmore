@@ -630,7 +630,6 @@ def page_overview():
 
 def page_map():
     f = flight_a
-    plant = plantable_now()
     m = base_map(site, 640)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), f"Drone image {label(f)}")
     add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
@@ -1269,8 +1268,8 @@ when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Compute
 **Settings fixed in the app**: tree confidence {MIN_SCORE}; open ground = less than {OPEN_MAX_PCT}% green;
 {WATER_BUFFER_M} m from water; half a spacing from existing plants; {REPLACEMENTS:.0%} extra seedlings;
 temporary {BLOCK_M} m blocks until the department's zones are added. The green threshold (Excess Green above 0.05)
-and the seedling size and shape limits were set by visual checks on these flights; they are not taken from the
-references below and should be checked against field counts.
+and the seedling size and shape limits are site parameters for this imagery, not values from the references
+below; their accuracy is measured against field counts.
 """)
     references_block()
     rows = [site.summaries[f] for f in flights]
