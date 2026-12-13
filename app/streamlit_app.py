@@ -109,6 +109,9 @@ def label(flight: str) -> str:
 def site_title(key: str) -> str:
     import json as _json
 
+    t = site_setting(key, "title")   # sites/<key>/site.yaml is the source of truth
+    if t:
+        return str(t)
     p = RESULTS / key / "site.json"
     if p.exists():
         try:
@@ -317,22 +320,24 @@ if not site.inside.any() or all(not np.isfinite(site.cover[f]).any() for f in si
     st.stop()
 
 flights = S.select_flights(site.flights, site_setting(site_key, "flights"))
-dry_flight, has_dry = S.pick_dry_flight(flights)
 with st.sidebar:
     st.markdown("**Select years**")
     flight_a = st.selectbox("Flight", flights, index=len(flights) - 1, format_func=label, key="fa")
     flight_b = st.selectbox("Compare with", flights, index=0, format_func=label, key="fb")
     if up is not None:
         st.success("Using your boundary")
+# counts, plantable ground and seedlings follow the selected flight (the latest dry-season flight up to it)
+dry_flight, has_dry = S.pick_dry_flight([f for f in flights if f <= flight_a] or flights)
 min_score = MIN_SCORE
 
 boundary_gdf = site_boundary_gdf(site)
 summ_a = S.site_summary(site, flight_a)
 
 _span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
-st.markdown(f'<div class="pm-hero"><div><div class="pm-title">Plantation Monitoring Made Easy</div>'
-            f'<div class="pm-sub">{site_title(site_key)}</div></div><div>'
-            f'<span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
+st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">PlantMore · drone and satellite monitoring</div>'
+            f'<div class="pm-title">{site_title(site_key)}</div>'
+            f'<div class="pm-sub">Showing {label(flight_a)}, compared with {label(flight_b)}</div></div>'
+            f'<div class="pm-chips"><span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
             f'<span class="pm-chip">{len(flights)} drone flights</span>'
             f'<span class="pm-chip">{_span}</span></div></div>', unsafe_allow_html=True)
 
@@ -515,19 +520,61 @@ def chm_date(info) -> str:
 
 # ------------------------------------------------------------------ pages
 
+CLOSED_CANOPY_PCT = 80   # above this share of green land, crowns touch and plants cannot be counted one by one
+
+
+def closed_canopy(f) -> bool:
+    return (S.site_summary(site, f)["green_cover_pct_of_land"] or 0) >= CLOSED_CANOPY_PCT
+
+
+def plant_xy_earlier(f):
+    """The latest earlier flight with plant counts in an open canopy, and its plant positions."""
+    for e in sorted([x for x in flights if x < f and S.season(x) == S.season(f)], reverse=True):
+        xy = all_plant_xy(e)
+        if len(xy) and not closed_canopy(e):
+            return e, xy
+    return None, np.zeros((0, 2))
+
+
+def under_canopy(xy, f) -> int:
+    """How many of the points stand in a 0.5 m cell that is at least half green in flight f."""
+    if not len(xy):
+        return 0
+    r, c = S._xy_to_rc(xy, site.grid)
+    ok = (r >= 0) & (r < site.grid.shape[0]) & (c >= 0) & (c < site.grid.shape[1])
+    v = site.cover[f][r[ok], c[ok]]
+    return int(np.sum(v >= S.GREEN_CELL_PCT))
+
+
+def plant_card(col, f):
+    big, young = plants_for(f)
+    n_big = None if big is None else len(big)
+    n_young = None if young is None else len(young)
+    total = None if n_big is None and n_young is None else (n_big or 0) + (n_young or 0)
+    earlier, xy = plant_xy_earlier(f)
+    if closed_canopy(f) and earlier is not None:
+        n = under_canopy(xy, f)
+        col.metric(f"{label(earlier).split(' (')[0]} plants still under canopy", f"{n:,}",
+                   f"{100 * n / len(xy):.0f}% of {len(xy):,}", delta_color="off",
+                   help=f"The canopy has closed in {label(f)} ({S.site_summary(site, f)['green_cover_pct_of_land']:.0f}% of "
+                        f"the land is green), so crowns touch and cannot be counted one by one. This counts the trees "
+                        f"and young plants mapped in {label(earlier)} whose spot is green in {label(f)}.")
+        return
+    col.metric("Trees and young plants", "pending" if total is None else f"{total:,}",
+               help=f"From the {label(f)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
+                    "trees and seedlings. Uncalibrated estimate; see the Trees and young plants page.")
+
+
 def kpis():
     plant = plantable_now()
     plant_ha = float(plant.sum() * site.grid.cell_ha)
     seedlings = planner.seedlings_needed(plant_ha, 3.0, "square", 0.15)["total"]
-    big, young = plants_for(dry_flight)
-    n_big = None if big is None else len(big)
-    n_young = None if young is None else len(young)
-    total = None if n_big is None and n_young is None else (n_big or 0) + (n_young or 0)
+    summ_b = S.site_summary(site, flight_b)
     c = st.columns(4)
-    c[0].metric("Trees and young plants", "pending" if total is None else f"{total:,}",
-                help=f"From the {label(dry_flight)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
-                     "trees and seedlings. Uncalibrated estimate; see the Trees and young plants page.")
+    plant_card(c[0], dry_flight)
     c[1].metric("Greenness score", f"{summ_a['exg_median']:.2f}" if summ_a["exg_median"] is not None else "-",
+                None if flight_b == flight_a or summ_b["exg_median"] is None else
+                f"{summ_a['exg_median'] - summ_b['exg_median']:+.2f} since {label(flight_b).split(' (')[0]}",
                 help=f"Median Excess Green index of land in the {label(flight_a)} flight. Relative greenness from an "
                      "ordinary colour camera, not NDVI.")
     c[2].metric("Plantable area", f"{plant_ha:.1f} ha",
@@ -537,10 +584,74 @@ def kpis():
                 "15% to replace seedlings that die. Change this in the Planting planner.")
 
 
+def compare_slider(fa, fb, height=560):
+    """Two drone images stacked; drag the handle to slide between them."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    a_url, _ = get_rgb_overlay(site_key, fa, site, f"{site_key}-{fa}-{boundary_name}")
+    b_url, _ = get_rgb_overlay(site_key, fb, site, f"{site_key}-{fb}-{boundary_name}")
+    w, h = Image.open(io.BytesIO(base64.b64decode(a_url.split(",", 1)[1]))).size
+    la, lb = label(fa).split(" (")[0], label(fb).split(" (")[0]
+    html = f"""
+<style>
+  body {{ margin: 0; font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif; }}
+  .cmp {{ position: relative; width: 100%; height: {height}px; background: #0f2419; border-radius: 16px;
+          overflow: hidden; touch-action: none; user-select: none; cursor: ew-resize; }}
+  .cmp img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }}
+  .cmp .top {{ clip-path: inset(0 0 0 50%); }}
+  .bar {{ position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: #fff;
+          box-shadow: 0 0 10px rgba(0,0,0,.45); pointer-events: none; }}
+  .knob {{ position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+           border-radius: 50%; background: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.35); display: flex;
+           align-items: center; justify-content: center; color: #1f6b45; font-size: 18px; font-weight: 700;
+           pointer-events: none; }}
+  .tag {{ position: absolute; top: 14px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 700;
+          background: rgba(15,36,25,.78); color: #fff; backdrop-filter: blur(4px); pointer-events: none; }}
+  .tag.l {{ left: 14px; }} .tag.r {{ right: 14px; background: rgba(31,107,69,.9); }}
+  .hint {{ position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12px;
+           color: #e8f3ec; background: rgba(15,36,25,.6); padding: 4px 10px; border-radius: 999px; pointer-events: none; }}
+</style>
+<div class="cmp" id="cmp">
+  <img src="{b_url}" alt="{lb}">
+  <img class="top" id="upper" src="{a_url}" alt="{la}">
+  <div class="bar" id="bar"></div><div class="knob" id="knob">&#8596;</div>
+  <div class="tag l">{lb}</div><div class="tag r">{la}</div>
+  <div class="hint">Drag to compare</div>
+</div>
+<script>
+(function () {{
+  const box = document.getElementById('cmp'), upper = document.getElementById('upper'),
+        bar = document.getElementById('bar'), knob = document.getElementById('knob');
+  function set(x) {{
+    const r = box.getBoundingClientRect();
+    const p = Math.max(0, Math.min(100, (x - r.left) / r.width * 100));
+    upper.style.clipPath = `inset(0 0 0 ${{p}}%)`; bar.style.left = p + '%'; knob.style.left = p + '%';
+  }}
+  let drag = false;
+  box.addEventListener('pointerdown', e => {{ drag = true; box.setPointerCapture(e.pointerId); set(e.clientX); }});
+  box.addEventListener('pointermove', e => {{ if (drag) set(e.clientX); }});
+  box.addEventListener('pointerup', () => drag = false);
+  box.addEventListener('pointercancel', () => drag = false);
+}})();
+</script>"""
+    st.components.v1.html(html, height=height + 4)
+    st.markdown(f'<p class="pm-note">Left: {label(fb)}. Right: {label(fa)}. Drag the handle (or tap anywhere on '
+                'the image) to slide between the two flights.</p>', unsafe_allow_html=True)
+
+
 def map_tabs():
-    views = [label(flight_a), label(flight_b), "Change map"] if flight_a != flight_b else [label(flight_a), "Change map"]
+    if flight_a != flight_b:
+        views = ["Slide to compare", label(flight_a), label(flight_b), "Change map"]
+    else:
+        views = [label(flight_a), "Change map"]
     view = st.segmented_control("Map view", views, default=views[0], key=f"view-{page}",
                                 label_visibility="collapsed") or views[0]
+    if view == "Slide to compare":
+        compare_slider(flight_a, flight_b)
+        return
     if view == "Change map":
         change_block(key=f"mc-{page}")
         return
@@ -664,12 +775,27 @@ def page_trees():
     young = young if young is not None else pd.DataFrame(columns=["x", "y", "lon", "lat", "crown_diameter_m"])
     land_ha = S.site_summary(site, f)["land_ha"]
     total = len(big) + len(young)
-    c = st.columns(4)
-    c[0].metric("Larger trees", f"{len(big):,}", help="Crowns found by the tree detector (mostly over 1.5 m across).")
-    c[1].metric("Young trees and seedlings", f"{len(young):,}" if get_young(site_key, f) is not None else "pending",
-                help="Small, round, strongly green crowns about 0.45-2.3 m across, found on the full-detail image.")
-    c[2].metric("Total", f"{total:,}")
-    c[3].metric("Per hectare of land", f"{total / land_ha:.0f}" if land_ha else "-")
+    earlier, xy = plant_xy_earlier(f)
+    if closed_canopy(f) and earlier is not None:
+        n = under_canopy(xy, f)
+        st.info(f"**The canopy has closed in {label(f)}** ({S.site_summary(site, f)['green_cover_pct_of_land']:.0f}% "
+                f"of the land is green). Crowns now touch, so plants can no longer be counted one by one: the "
+                f"detections below are a minimum, not a fall in numbers. Of the {len(xy):,} trees and young plants "
+                f"mapped in {label(earlier)}, **{n:,} ({100 * n / len(xy):.0f}%)** stand where the canopy is green "
+                f"in {label(f)}. A true count needs a surface height model from the drone survey or field plots.")
+        c = st.columns(4)
+        c[0].metric(f"{label(earlier).split(' (')[0]} plants under canopy", f"{n:,}", f"{100 * n / len(xy):.0f}%",
+                    delta_color="off")
+        c[1].metric("Larger crowns detected (minimum)", f"{len(big):,}")
+        c[2].metric("Separate young plants (minimum)", f"{len(young):,}")
+        c[3].metric("Green cover of land", f"{S.site_summary(site, f)['green_cover_pct_of_land']:.0f}%")
+    else:
+        c = st.columns(4)
+        c[0].metric("Larger trees", f"{len(big):,}", help="Crowns found by the tree detector (mostly over 1.5 m across).")
+        c[1].metric("Young trees and seedlings", f"{len(young):,}" if get_young(site_key, f) is not None else "pending",
+                    help="Small, round, strongly green crowns about 0.45-2.3 m across, found on the full-detail image.")
+        c[2].metric("Total", f"{total:,}")
+        c[3].metric("Per hectare of land", f"{total / land_ha:.0f}" if land_ha else "-")
     chm = get_chm(site_key, f"{site_key}-{boundary_name}")
     m = base_map(site, 560)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
@@ -975,7 +1101,11 @@ def kpi_values():
     seed = planner.seedlings_needed(plant_ha, 3.0, "square", REPLACEMENTS)["total"]
     big, young = plants_for(dry_flight)
     total = (0 if big is None else len(big)) + (0 if young is None else len(young))
-    return [("Trees and young plants", f"{total:,}"), ("Greenness score", f"{summ_a['exg_median']:.2f}"),
+    first = ("Trees and young plants", f"{total:,}")
+    earlier, xy = plant_xy_earlier(dry_flight)
+    if closed_canopy(dry_flight) and earlier is not None:
+        first = (f"{label(earlier).split(' (')[0]} plants under canopy", f"{under_canopy(xy, dry_flight):,}")
+    return [first, ("Greenness score", f"{summ_a['exg_median']:.2f}"),
             ("Plantable area", f"{plant_ha:.1f} ha"), ("Seedlings (3 x 3 m + 15%)", f"{seed:,}")]
 
 
