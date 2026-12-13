@@ -40,6 +40,19 @@ def _fresh_plantmore():
         st.cache_data.clear()
         st.cache_resource.clear()
     sys._plantmore_stamp = stamp
+    # New results (a new flight, satellite update) or changed site settings: drop cached data too.
+    data = _data_stamp()
+    if getattr(sys, "_plantmore_data_stamp", None) not in (None, data):
+        st.cache_data.clear()
+        st.cache_resource.clear()
+    sys._plantmore_data_stamp = data
+
+
+def _data_stamp() -> tuple:
+    """Names, sizes and times of the result and site-setting files the app reads."""
+    files = [*(ROOT / "results").glob("*/*/*"), *(ROOT / "results").glob("*/*.*"), *(ROOT / "sites").glob("*/*")]
+    return tuple(sorted((str(p.relative_to(ROOT)), p.stat().st_mtime_ns, p.stat().st_size)
+                        for p in files if p.is_file()))
 
 
 _fresh_plantmore()

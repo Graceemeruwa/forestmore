@@ -194,3 +194,22 @@ def test_downloads_build_pdf_and_zip(at):
         assert n in names, names
     assert any(n.startswith("plants_") and n.endswith(".geojson") for n in names)
     (Path("/tmp") / "bulletin_test.pdf").write_bytes(pdf)
+
+
+def test_new_results_clear_cached_data(monkeypatch):
+    """A new flight or changed site settings must not be hidden by data cached before they arrived."""
+    import streamlit as st
+
+    a = AppTest.from_file(APP, default_timeout=180)
+    a.run()
+    cleared = []
+    monkeypatch.setattr(st.cache_resource, "clear", lambda: cleared.append(1))
+    marker = Path(APP).parents[1] / "sites" / "awba" / "_test_marker.txt"
+    try:
+        a.run()
+        assert not cleared, "nothing changed, so nothing should be cleared"
+        marker.write_text("new")
+        a.run()
+        assert cleared, "changed site files should clear the cache"
+    finally:
+        marker.unlink(missing_ok=True)
