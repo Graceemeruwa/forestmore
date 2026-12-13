@@ -71,6 +71,7 @@ jobs:
         run: gdown "https://drive.google.com/uc?id=${{ matrix.id }}" -O ortho.tif 2>&1 | tail -3 && ls -la ortho.tif
       - name: process
         run: |
+          plantmore reproject ortho.tif
           plantmore process ortho.tif --name "${{ matrix.name }}" --out "out/${{ matrix.site }}" --res 0.10 --display-res 0.30 --app-res 0.50 --write-rgb
           echo "source_path: ${{ matrix.path }}" > "out/${{ matrix.site }}/${{ matrix.name }}/source.txt"
           du -sh out/${{ matrix.site }}/${{ matrix.name }}/*

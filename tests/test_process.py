@@ -117,3 +117,29 @@ def test_common_boundary_and_cli(tmp_path, capsys):
     assert res["flights"] == 2
     assert res["common_area_ha"] == pytest.approx(11 * 16 / 10_000, rel=0.1)
     assert (out / "2022-01" / "green_cover_app.tif").exists()
+
+
+def test_reproject_latlon_ortho(tmp_path):
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from plantmore.process import process_flight, to_projected, utm_crs
+
+    assert utm_crs(3.89, 7.44) == "EPSG:32631"
+    src = tmp_path / "ll.tif"
+    d = 0.03 / 111_320            # about 3 cm in degrees
+    rng = np.random.default_rng(0)
+    a = rng.integers(40, 200, (3, 400, 400)).astype("uint8")
+    a[1, :200] = 220               # green top half
+    with rasterio.open(src, "w", driver="GTiff", width=400, height=400, count=3, dtype="uint8", crs="EPSG:4326",
+                       transform=from_origin(3.89, 7.44, d, d)) as f:
+        f.write(a)
+    out = tmp_path / "utm.tif"
+    assert to_projected(src, out) == "EPSG:32631"
+    with rasterio.open(out) as f:
+        assert f.crs.to_epsg() == 32631 and f.count == 4
+        assert abs(f.res[0] - 0.0298) < 0.002
+        assert f.read(4).mean() > 200          # mostly valid
+    assert to_projected(out, tmp_path / "x.tif") is None
+    s = process_flight(out, tmp_path / "res", "2026-12", res=0.10)
+    assert s["crs"] == "EPSG:32631" and 1 < s["mapped_area_ha"] * 10_000 < 160

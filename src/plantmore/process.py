@@ -305,3 +305,52 @@ def common_boundary(footprint_paths: list[str | Path], out_path: str | Path, crs
     area = float(gs.area.iloc[0]) / 10_000
     gpd.GeoDataFrame({"area_ha": [round(area, 4)], "flights": [len(geoms)]}, geometry=gs.to_crs(4326)).to_file(out_path, driver="GeoJSON")
     return area
+
+
+def utm_crs(lon: float, lat: float) -> str:
+    """WGS 84 / UTM zone EPSG code for a point."""
+    zone = int((lon + 180) // 6) + 1
+    return f"EPSG:{(32600 if lat >= 0 else 32700) + zone}"
+
+
+def to_projected(src_path, dst_path, block_rows: int = 2048) -> str | None:
+    """If an orthomosaic is in latitude/longitude, write a UTM copy (same pixel size in metres,
+    tiled, with an alpha band for no-data). Returns the new CRS, or None when it was already projected."""
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.vrt import WarpedVRT
+    from rasterio.warp import calculate_default_transform
+    from rasterio.windows import Window
+
+    with rasterio.open(src_path) as src:
+        if src.crs is None:
+            raise ValueError(f"{src_path}: no coordinate system")
+        if src.crs.is_projected:
+            return None
+        l, b, r, t = src.bounds
+        dst_crs = utm_crs((l + r) / 2, (b + t) / 2)
+        # pixel size in metres from the source's degree size at the image centre
+        lat = math.radians((b + t) / 2)
+        px = min(abs(src.transform.a) * 111_320 * math.cos(lat), abs(src.transform.e) * 110_574)
+        transform, width, height = calculate_default_transform(src.crs, dst_crs, src.width, src.height,
+                                                               *src.bounds, resolution=px)
+        a_idx = _alpha_index(src)
+        vrt_opts = dict(crs=dst_crs, transform=transform, width=width, height=height,
+                        resampling=Resampling.bilinear)
+        if a_idx is None:
+            vrt_opts["add_alpha"] = True
+        with WarpedVRT(src, **vrt_opts) as vrt:
+            alpha_band = vrt.count if a_idx is None else a_idx
+            prof = {"driver": "GTiff", "width": width, "height": height, "count": 4, "dtype": "uint8",
+                    "crs": dst_crs, "transform": transform, "tiled": True, "blockxsize": 512, "blockysize": 512,
+                    "compress": "deflate", "BIGTIFF": "IF_SAFER"}
+            with rasterio.open(dst_path, "w", **prof) as dst:
+                for row in range(0, height, block_rows):
+                    n = min(block_rows, height - row)
+                    w = Window(0, row, width, n)
+                    rgb = vrt.read([1, 2, 3], window=w)
+                    a = vrt.read(alpha_band, window=w, resampling=Resampling.nearest)
+                    dst.write(np.concatenate([rgb, a[None].astype("uint8")]), window=w)
+                dst.colorinterp = [rasterio.enums.ColorInterp.red, rasterio.enums.ColorInterp.green,
+                                   rasterio.enums.ColorInterp.blue, rasterio.enums.ColorInterp.alpha]
+    return dst_crs

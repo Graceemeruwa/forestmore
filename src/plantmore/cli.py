@@ -50,6 +50,9 @@ def main(argv=None):
     sm.add_argument("--days", type=int, default=45)
     sm.add_argument("--redo", action="store_true")
 
+    rp = sub.add_parser("reproject", help="convert a latitude/longitude orthomosaic to UTM in place")
+    rp.add_argument("src")
+
     ch = sub.add_parser("chm", help="Meta/WRI 1 m canopy height and tree tops for a site")
     ch.add_argument("results", help="results folder of one site")
     ch.add_argument("--redo", action="store_true")
@@ -95,6 +98,16 @@ def main(argv=None):
         from .s2 import update_flight_maps
 
         print(json.dumps({"maps": update_flight_maps(args.results, days=args.days, redo=args.redo)}))
+    elif args.cmd == "reproject":
+        import os
+
+        from .process import to_projected
+
+        tmp = args.src + ".utm.tif"
+        crs = to_projected(args.src, tmp)
+        if crs:
+            os.replace(tmp, args.src)
+        print(json.dumps({"reprojected_to": crs}))
     elif args.cmd == "chm":
         from .chm import build
 
