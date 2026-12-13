@@ -38,5 +38,5 @@
     16.48
   ],
   "water_elevation_std_m": 3.78,
-  "kind": "terrain model (DTM): bare ground"
+  "kind": "surface model (DSM): tops of trees"
 }
