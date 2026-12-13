@@ -1,0 +1,42 @@
+{
+  "source_file": "awba_elevation.tif",
+  "native": {
+    "crs": "EPSG:4326",
+    "res_m_or_deg": [
+      7.162944016340123e-07,
+      7.162755661977655e-07
+    ],
+    "size": [
+      10771,
+      10023
+    ],
+    "dtype": "float32",
+    "nodata": -32767.0,
+    "bands": 1,
+    "value_p1_p50_p99": [
+      -15.23,
+      -6.47,
+      15.52
+    ]
+  },
+  "covered_ha": 32.78,
+  "covered_share_of_site": 1.0,
+  "flight_for_cover": "2026-12",
+  "elevation_p1_p50_p99_m": [
+    -15.22,
+    -6.5,
+    14.91
+  ],
+  "above_ground_estimate_green_p50_p90_p99_m": [
+    1.51,
+    5.56,
+    13.37
+  ],
+  "above_ground_estimate_open_p50_p90_p99_m": [
+    0.13,
+    4.22,
+    16.48
+  ],
+  "water_elevation_std_m": 3.78,
+  "kind": "terrain model (DTM): bare ground"
+}
