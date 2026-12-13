@@ -2,7 +2,6 @@
 
     plantmore process <ortho.tif> --name 2022-05 --out results/awba [--res 0.1]
     plantmore boundary results/awba --out results/awba/site_boundary.geojson
-    plantmore run --site config/awba.yaml [--dry-run]
 """
 
 from __future__ import annotations
@@ -57,10 +56,6 @@ def main(argv=None):
     ch.add_argument("results", help="results folder of one site")
     ch.add_argument("--redo", action="store_true")
 
-    r = sub.add_parser("run", help="process new flights for a site")
-    r.add_argument("--site", required=True)
-    r.add_argument("--dry-run", action="store_true")
-
     args = ap.parse_args(argv)
     if args.cmd == "process":
         from .process import export_app_layers, process_flight
@@ -112,10 +107,6 @@ def main(argv=None):
         from .chm import build
 
         print(json.dumps({"written": build(args.results, redo=args.redo)}))
-    elif args.cmd == "run":
-        from .pipeline import run_site
-
-        print(json.dumps(run_site(args.site, dry_run=args.dry_run), indent=2))
 
 
 if __name__ == "__main__":

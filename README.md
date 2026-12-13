@@ -5,7 +5,8 @@ folder; GitHub processes each new flight automatically and the web app shows the
 results. Upload any site boundary in the app to get the figures for that area.
 
 First site: Awba Dam Rehabilitation Site, University of Ibadan, Oyo State, Nigeria
-(RGB flights Feb, May, Aug and Nov 2022; more flights are picked up automatically).
+(RGB flights; the app compares the dry-season flights of November 2022 and December 2026, and new flights
+are picked up automatically).
 
 ## What it produces
 
@@ -51,22 +52,31 @@ Either way, the change to `sites/` starts processing. Each site lives in `sites/
 ## How it runs
 
 ```
-sites/<name>/site.yaml -> Google Drive link (one orthomosaic per flight, e.g. "February_2026/ortho.tif")
+sites/<name>/site.yaml -> Google Drive folder (one RGB orthomosaic per flight)
    |  daily, and whenever sites/ changes: .github/workflows/process-flights.yml
    v
-discover new flights -> download -> process (10 cm) -> detect trees -> app layers
+discover new flights -> download -> reproject to UTM if needed -> process (10 cm)
+   -> young plants (3 cm) -> larger trees (10 cm) -> app layers
    |
 results/<name>/<YYYY-MM>/  summary.json, footprint, display image, cover, greenness, trees.csv, seedlings.csv
 results/<name>/site_boundary.geojson, flights.json, site.json
-results/<name>/s2_ndvi.csv weekly and after each drone run: .github/workflows/satellite.yml
+   |  weekly, and after each drone run: .github/workflows/satellite.yml
+   v
+Sentinel-2 NDVI series (s2_ndvi.csv), NDVI map at each flight date (<YYYY-MM>/s2_ndvi.tif),
+tree height before planting (meta_chm.tif, meta_treetops.csv)
    |
 app/streamlit_app.py  (Streamlit Community Cloud)
 ```
 
-Adding a flight to an existing site: put the orthomosaic (GeoTIFF, RGB, projected in metres) in the site's
-Drive folder, inside a folder or file name that contains the month and year (for example
-`March_2027/ortho.tif` or `2027-03_awba.tif`). The next daily run processes it. To run
-at once: GitHub -> Actions -> process flights -> Run workflow (tick "Reprocess" to redo every flight).
+Adding a flight to an existing site: put the orthomosaic (GeoTIFF, RGB) in the site's Drive folder, with the
+month and year in the folder or file name (for example `March_2027/ortho.tif` or `2027-03_awba.tif`). For a
+file whose name has no date, add it under `imagery: dates:` in `site.yaml` (for example
+`Awba_dam.tif: 2026-12`). Images in latitude and longitude are converted to UTM automatically. The next daily
+run processes the flight. To run at once: GitHub -> Actions -> process flights -> Run workflow (tick
+"Reprocess" to redo every flight).
+
+Which flights the app shows is set by `flights:` in `site.yaml` (all flights when absent); results of other
+flights are kept.
 
 Full-resolution (10 cm) products of each run can be downloaded from that run's page for 30 days.
 
@@ -132,12 +142,7 @@ Every DOI below was checked against Crossref (none retracted or corrected as of 
 - NDVI: Tucker 1979, https://doi.org/10.1016/0034-4257%2879%2990013-0
 - Sentinel-2: Drusch et al. 2012, https://doi.org/10.1016/j.rse.2011.11.026; scene classification (Sen2Cor): Main-Knorn et al. 2017, https://doi.org/10.1117/12.2278218
 - Sentinel-2 offset from processing baseline 04.00: ESA, https://sentinel.esa.int/web/sentinel/technical-guides/sentinel-2-msi/level-2a-algorithms-products
-- Accuracy assessment (planned): Olofsson et al. 2014, https://doi.org/10.1016/j.rse.2014.02.015
+- Accuracy assessment: Olofsson et al. 2014, https://doi.org/10.1016/j.rse.2014.02.015
 
-The green threshold (ExG > 0.05), seedling size and shape limits, water rule and planner settings were set by
-visual checks on these flights and are stated in the app; they should be checked against field counts.
-
-## Credit
-
-App design and approach adapted from ForestSight. Sharing terms and credit to be
-agreed with the ForestSight team.
+The green threshold (ExG > 0.05), seedling size and shape limits, water rule and planner settings are fixed
+parameters, stated in the app and the code; their accuracy is to be measured against field counts.

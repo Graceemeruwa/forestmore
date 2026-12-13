@@ -37,8 +37,28 @@ def test_page_runs(at, page):
 def test_overview_metrics(at):
     at.sidebar.radio[0].set_value("Overview").run()
     labels = [m.label for m in at.metric]
-    assert labels[:4] == ["Trees and young plants", "Greenness score", "Plantable area", "Seedlings needed"]
+    # Dec 2026 has a closed canopy, so the first card counts the Nov 2022 plants still under canopy
+    assert labels[:4] == ["Nov 2022 plants still under canopy", "Greenness score", "Plantable area", "Seedlings needed"]
     assert not any(l.startswith("Green cover") for l in labels)
+
+
+def test_cards_follow_selected_flight(at):
+    at.sidebar.radio[0].set_value("Overview").run()
+    first = [m.value for m in at.metric][:4]
+    at.sidebar.selectbox(key="fa").set_value("2022-11").run()
+    labels = [m.label for m in at.metric]
+    values = [m.value for m in at.metric][:4]
+    assert labels[0] == "Trees and young plants" and values[0] != first[0] and values[2] != first[2]
+    assert any("Showing Nov 2022" in m.value for m in at.markdown)
+    at.sidebar.selectbox(key="fa").set_value("2026-12").run()   # shared app: put the default back
+
+
+def test_slide_compare_view(at):
+    at.sidebar.radio[0].set_value("Overview").run()
+    seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
+    assert seg.options[0] == "Slide to compare"
+    seg.set_value("Slide to compare").run()
+    assert not at.exception, [e.value for e in at.exception]
     plant = [m for m in at.metric if m.label == "Plantable area"][0].value
     assert plant.endswith("ha") and float(plant.split()[0]) > 0
 
@@ -69,6 +89,12 @@ def test_planner_numbers_follow_spacing(at):
 
 def test_trees_page_table_has_coordinates(at):
     at.sidebar.radio[0].set_value("Trees and young plants").run()
+    labels = [m.label for m in at.metric]
+    # Dec 2026: closed canopy, so plants of Nov 2022 under canopy and minimum detections
+    assert labels[:4] == ["Nov 2022 plants under canopy", "Larger crowns detected (minimum)",
+                          "Separate young plants (minimum)", "Green cover of land"]
+    assert any("canopy has closed" in i.value for i in at.info)
+    at.selectbox[0].set_value("2022-11").run()
     labels = [m.label for m in at.metric]
     assert labels[:4] == ["Larger trees", "Young trees and seedlings", "Total", "Per hectare of land"]
     df = at.dataframe[0].value

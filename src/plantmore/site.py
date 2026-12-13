@@ -299,7 +299,6 @@ def zone_table(zones, zid: np.ndarray, grid: Grid, cover: np.ndarray, water: np.
     import pandas as pd
 
     n = len(zones)
-    idx = np.arange(1, n + 1)
     ca = grid.cell_ha
 
     def total(mask):

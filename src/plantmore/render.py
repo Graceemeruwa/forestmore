@@ -25,7 +25,7 @@ STABLE_OPEN = (230, 220, 200, 90)
 def to_4326(arr: np.ndarray, grid, resampling="nearest"):
     """Reproject (h, w) or (b, h, w) array from the grid to EPSG:4326. Returns (array, bounds)."""
     from rasterio.enums import Resampling
-    from rasterio.warp import calculate_default_transform, reproject, transform_bounds
+    from rasterio.warp import calculate_default_transform, reproject
 
     a = arr if arr.ndim == 3 else arr[None]
     h, w = a.shape[1:]
