@@ -48,3 +48,10 @@ def test_matrix_output_skips_processed(tmp_path, monkeypatch, capsys):
         "include": [{"name": "2022-11", "id": "b", "path": "November_2022/November 2022.tif"}]}
     d.main(["FOLDER", str(tmp_path), "--all"])
     assert len(json.loads(capsys.readouterr().out)["include"]) == 2
+
+
+def test_plan_flights_dates_for_undated_names():
+    files = [("Awba_dam.tif", "a"), ("Copy of November 2022.tif", "b"), ("Awba-dam(SF).xlsx", "c")]
+    assert [f["name"] for f in plan_flights(files)] == ["2022-11"]
+    got = plan_flights(files, {"2022-11"}, {"awba_dam.tif": "2026-12"})
+    assert got == [{"name": "2026-12", "id": "a", "path": "Awba_dam.tif"}]

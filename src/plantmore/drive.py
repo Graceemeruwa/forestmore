@@ -38,19 +38,22 @@ def flight_name(path: str) -> str | None:
     return None
 
 
-def plan_flights(files: list[tuple[str, str]], done: set[str] | None = None) -> list[dict]:
+def plan_flights(files: list[tuple[str, str]], done: set[str] | None = None, dates: dict | None = None) -> list[dict]:
     """files: (path, drive_id) pairs. Returns flights to process, one per name.
 
     Skips non-GeoTIFF files, undated files and names already in `done`.
     If two files map to the same month, the shortest path is used (so
     'May 2022.tif' wins over 'May 2022 copy.tif').
+    `dates` maps a file name (without folders) to its flight month 'YYYY-MM', for files whose
+    names carry no date; it overrides the date read from the name.
     """
+    dates = {str(k).lower(): str(v)[:7] for k, v in (dates or {}).items()}
     done = done or set()
     out, seen = [], set()
     for path, fid in sorted(files, key=lambda f: (len(f[0]), f[0])):
         if not path.lower().endswith((".tif", ".tiff")):
             continue
-        name = flight_name(path)
+        name = dates.get(path.replace("\\", "/").split("/")[-1].lower()) or flight_name(path)
         if name is None or name in seen or name in done:
             continue
         seen.add(name)

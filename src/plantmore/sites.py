@@ -91,7 +91,7 @@ def plan_site(cfg: dict, done: set[str], lister=list_drive_tifs) -> list[dict]:
         if not name or name in done:
             return []
         return [{"name": name, "id": im["id"], "path": f"{name}.tif"}]
-    return plan_flights(lister(im["id"]), done)
+    return plan_flights(lister(im["id"]), done, im.get("dates"))
 
 
 def plan_all(sites_root="sites", results_root="results", reprocess=False, lister=list_drive_tifs,
@@ -102,8 +102,9 @@ def plan_all(sites_root="sites", results_root="results", reprocess=False, lister
         done = set() if reprocess else {p.parent.name for p in rdir.glob("*/summary.json")}
         def listed(folder, _l=lister, _s=slug):
             files = _l(folder)
-            names = {f[0]: (flight_name(f[0]) if f[0].lower().endswith((".tif", ".tiff")) else "not a GeoTIFF")
-                     for f in files}
+            dated = {str(k).lower(): str(v)[:7] for k, v in ((cfg.get("imagery") or {}).get("dates") or {}).items()}
+            names = {f[0]: (dated.get(f[0].split("/")[-1].lower()) or flight_name(f[0])
+                            if f[0].lower().endswith((".tif", ".tiff")) else "not a GeoTIFF") for f in files}
             log(f"{_s}: {len(files)} file(s) in the folder: " +
                 "; ".join(f"{p} -> {n or 'no date in name'}" for p, n in names.items()))
             log(f"{_s}: already processed: {', '.join(sorted(done)) or 'none'}")
