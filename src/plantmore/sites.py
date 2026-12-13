@@ -100,8 +100,17 @@ def plan_all(sites_root="sites", results_root="results", reprocess=False, lister
     for slug, cfg in load_sites(sites_root).items():
         rdir = Path(results_root) / slug
         done = set() if reprocess else {p.parent.name for p in rdir.glob("*/summary.json")}
+        def listed(folder, _l=lister, _s=slug):
+            files = _l(folder)
+            names = {f[0]: (flight_name(f[0]) if f[0].lower().endswith((".tif", ".tiff")) else "not a GeoTIFF")
+                     for f in files}
+            log(f"{_s}: {len(files)} file(s) in the folder: " +
+                "; ".join(f"{p} -> {n or 'no date in name'}" for p, n in names.items()))
+            log(f"{_s}: already processed: {', '.join(sorted(done)) or 'none'}")
+            return files
+
         try:
-            for f in plan_site(cfg, done, lister):
+            for f in plan_site(cfg, done, listed):
                 rows.append({"site": slug, **f})
         except Exception as e:  # one unreachable folder should not stop the others
             log(f"{slug}: could not list imagery ({type(e).__name__}: {e})")
