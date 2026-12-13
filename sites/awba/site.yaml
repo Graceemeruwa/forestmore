@@ -10,3 +10,6 @@ previous_imagery: https://drive.google.com/drive/folders/1WcmgbjRqn4mLZYa-nXBeHs
 flights:                      # flights shown in the app (same season, for a fair comparison)
 - 2022-11
 - 2026-12
+elevation:                    # elevation model from the drone survey, in the same Drive folder
+  file: DEM.tif
+  date: 2026-12

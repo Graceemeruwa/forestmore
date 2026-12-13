@@ -1,0 +1,63 @@
+name: elevation model
+
+# Reads the drone survey's elevation model (DEM/DSM/DTM) named under `elevation:` in a site's
+# site.yaml, puts it on the site's grid and records what kind of model it is.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "sites/**"
+      - "src/plantmore/elevation.py"
+      - ".github/workflows/elevation.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: elevation
+  cancel-in-progress: false
+
+jobs:
+  elevation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -e ".[geo]" gdown matplotlib pyyaml
+      - name: download and describe each site's elevation model
+        run: |
+          python - <<'PY'
+          import subprocess, sys, yaml, gdown
+          from pathlib import Path
+          from plantmore.drive import list_drive_tifs
+          status = 0
+          for cfg_path in sorted(Path("sites").glob("*/site.yaml")):
+              cfg = yaml.safe_load(cfg_path.read_text()) or {}
+              el = cfg.get("elevation") or {}
+              slug = cfg_path.parent.name
+              res = Path("results") / slug
+              if not el.get("file") or not (res / "site_boundary.geojson").exists():
+                  continue
+              files = dict(list_drive_tifs(cfg["imagery"]["id"]))
+              fid = next((i for p, i in files.items() if p.split("/")[-1].lower() == el["file"].lower()), None)
+              if fid is None:
+                  print(f"{slug}: {el['file']} not found in the folder"); status = 1; continue
+              dst = f"/tmp/{slug}_elevation.tif"
+              gdown.download(f"https://drive.google.com/uc?id={fid}", dst, quiet=True)
+              cmd = ["plantmore", "elevation", dst, str(res)] + (["--flight", str(el["date"])] if el.get("date") else [])
+              status |= subprocess.call(cmd)
+          sys.exit(status)
+          PY
+      - name: commit
+        if: always()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f results/*/elevation 2>/dev/null || true
+          git commit -m "Elevation model" || { echo "no change"; exit 0; }
+          git pull --rebase
+          git push

@@ -52,6 +52,11 @@ def main(argv=None):
     rp = sub.add_parser("reproject", help="convert a latitude/longitude orthomosaic to UTM in place")
     rp.add_argument("src")
 
+    el = sub.add_parser("elevation", help="describe a drone elevation model (DEM/DSM/DTM) on a site's grid")
+    el.add_argument("dem")
+    el.add_argument("results", help="results folder of one site")
+    el.add_argument("--flight", default=None, help="flight whose green cover is used (default: latest)")
+
     ch = sub.add_parser("chm", help="Meta/WRI 1 m canopy height and tree tops for a site")
     ch.add_argument("results", help="results folder of one site")
     ch.add_argument("--redo", action="store_true")
@@ -103,6 +108,10 @@ def main(argv=None):
         if crs:
             os.replace(tmp, args.src)
         print(json.dumps({"reprojected_to": crs}))
+    elif args.cmd == "elevation":
+        from .elevation import inspect
+
+        inspect(args.dem, args.results, args.flight)
     elif args.cmd == "chm":
         from .chm import build
 
