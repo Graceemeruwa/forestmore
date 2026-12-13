@@ -2,7 +2,7 @@
 
 From the hand-drawn wireframe "Plantation Monitoring Made Easy":
 
-- Sidebar: PlantMore logo; Upload boundary; Overview; Map; Change Analysis;
+- Sidebar: GeoForest logo; Upload boundary; Overview; Map; Change Analysis;
   Number of Trees; Management Zones; Select plantation; Select years.
 - Header cards: Tree count; Greenness score (labelled as RGB greenness, not NDVI,
   for colour-camera flights).

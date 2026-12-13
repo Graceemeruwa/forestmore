@@ -1,4 +1,4 @@
-"""PlantMore - plantation monitoring made easy (Streamlit web app).
+"""GeoForest - drone and satellite monitoring of restoration sites (Streamlit web app).
 
 Run locally:  streamlit run app/streamlit_app.py
 Reads the results the workflow writes to results/<site>/.
@@ -73,7 +73,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
 PAGES = ["Overview", "Map", "Change analysis", "Management zones",
          "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
-st.set_page_config(page_title="PlantMore - plantation monitoring", page_icon="🌱", layout="wide",
+st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
 st.markdown(f"<style>{(Path(__file__).parent / 'style.css').read_text()}</style>", unsafe_allow_html=True)
 
@@ -293,7 +293,7 @@ def site_boundary_gdf(site):
 # ------------------------------------------------------------------ sidebar
 
 with st.sidebar:
-    st.markdown('<div class="pm-logo">🌱 PlantMore</div><div class="pm-logo-sub">Drone-based plantation monitoring'
+    st.markdown('<div class="pm-logo">🌱 GeoForest</div><div class="pm-logo-sub">Drone-based plantation monitoring'
                 '</div>', unsafe_allow_html=True)
     sites = sorted(p.name for p in RESULTS.iterdir() if (p / "site_boundary.geojson").exists()) if RESULTS.exists() else []
     if not sites:
@@ -334,7 +334,7 @@ boundary_gdf = site_boundary_gdf(site)
 summ_a = S.site_summary(site, flight_a)
 
 _span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
-st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">PlantMore · drone and satellite monitoring</div>'
+st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · drone and satellite monitoring</div>'
             f'<div class="pm-title">{site_title(site_key)}</div>'
             f'<div class="pm-sub">Showing {label(flight_a)}, compared with {label(flight_b)}</div></div>'
             f'<div class="pm-chips"><span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
@@ -1064,7 +1064,7 @@ def page_downloads():
                 st.rerun()
         else:
             st.download_button("Download the PDF bulletin", st.session_state["pdf"],
-                               f"PlantMore_bulletin_{site_key}_{flight_a}.pdf", "application/pdf", type="primary")
+                               f"GeoForest_bulletin_{site_key}_{flight_a}.pdf", "application/pdf", type="primary")
     with b:
         st.markdown("**Map data package (zip)**")
         st.caption("GeoTIFF maps (green cover, water, plantable ground, change, satellite NDVI, tree height before "
@@ -1078,7 +1078,7 @@ def page_downloads():
                 st.rerun()
         else:
             st.download_button("Download the data package", st.session_state["zip"],
-                               f"PlantMore_data_{site_key}_{flight_a}.zip", "application/zip")
+                               f"GeoForest_data_{site_key}_{flight_a}.zip", "application/zip")
     st.markdown("**Single files**")
     pt = plants_table(dry_flight)
     c = st.columns(3)
@@ -1265,6 +1265,6 @@ below; their accuracy is measured against field counts.
     "Management zones": page_zones, "Planting planner": page_planner, "Vegetation trend": page_satellite,
     "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
 }[page]()
-st.markdown('<div class="pm-foot">PlantMore · drone imagery analysed with open methods (see About and methods for '
+st.markdown('<div class="pm-foot">GeoForest · drone imagery analysed with open methods (see About and methods for '
             'references) · counts are estimates until checked against field plots.</div>', unsafe_allow_html=True)
 release_memory()

@@ -41,7 +41,7 @@ def cover_layer(cover_pct: np.ndarray) -> np.ndarray:
     return out
 
 
-README = """PlantMore data package
+README = """GeoForest data package
 =====================
 Site: {site}
 Flights: {fa} (main), compared with {fb}
@@ -138,7 +138,7 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
     with PdfPages(buf) as pdf:
         # ---- page 1
         fig = plt.figure(figsize=(8.27, 11.69))
-        fig.text(0.06, 0.955, "PlantMore field bulletin", fontsize=18, fontweight="bold", color=GREEN)
+        fig.text(0.06, 0.955, "GeoForest field bulletin", fontsize=18, fontweight="bold", color=GREEN)
         fig.text(0.06, 0.93, f"{info['site']}", fontsize=10.5)
         fig.text(0.06, 0.912, f"Main flight: {info['flight_a']}   Compared with: {info['flight_b']}   "
                               f"Created: {date.today().isoformat()}", fontsize=8.5, color="#555")

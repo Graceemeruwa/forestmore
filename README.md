@@ -1,4 +1,4 @@
-# PlantMore - plantation monitoring made easy
+# GeoForest - drone and satellite monitoring of forest restoration sites
 
 Drone (UAV) monitoring for tree-planting sites. Put orthomosaics in a Google Drive
 folder; GitHub processes each new flight automatically and the web app shows the
