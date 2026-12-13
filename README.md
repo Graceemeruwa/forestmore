@@ -80,7 +80,7 @@ streamlit run app/streamlit_app.py
 ## Deploy the app (Streamlit Community Cloud, free)
 
 1. Go to share.streamlit.io and sign in with GitHub.
-2. Create app -> repository `Graceemeruwa/forestmore`, branch `main`, file `app/streamlit_app.py`.
+2. Create app -> repository `Patriciashomide/PlantMore`, branch `main`, file `app/streamlit_app.py`.
 3. Deploy. The app redeploys whenever results are updated in the repo.
 
 No secrets are needed: Drive (public link) and Sentinel-2 need no credentials.
