@@ -2,5 +2,6 @@
 0 clear scenes kept, 0 errors
 0 new dates, 157 total -> results/awba/s2_ndvi.csv
 {"dates": 157, "out": "results/awba/s2_ndvi.csv"}
-{"maps": []}
+2024-12-15: 17 scenes in 2024-10-31..2025-01-29, 14 with clear pixels
+{"maps": ["2024-12"]}
 {"written": false}
