@@ -70,7 +70,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         "exg_median": "Greenness score"}
-PAGES = ["Overview", "Map", "Change analysis", "Management zones",
+PAGES = ["Overview", "Map", "Change analysis", "Trees and species", "Management zones",
          "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
@@ -169,6 +169,8 @@ def overlay(kind: str, key: tuple, _site, _array=None):
         out = render.classes_overlay(_array, _site.grid, {1: (255, 230, 0, 230), 2: (255, 79, 216, 230)})
     elif kind == "change":
         out = render.classes_overlay(_array, _site.grid, {1: render.GAIN, 2: render.LOSS})
+    elif kind == "tops":
+        out = render.classes_overlay(_array, _site.grid, {1: (0, 229, 255, 235), 2: (255, 140, 0, 235)})
     else:
         raise ValueError(kind)
     release_memory()
@@ -437,13 +439,43 @@ def _read_native(path):
     return a, g
 
 
+NDVI_STEP = 0.1          # an NDVI rise or fall of 0.1 or more counts as greener / less green
+NDVI_DENSE, NDVI_MODERATE = 0.6, 0.4   # NDVI classes for the land cover chart
+
+
+def ndvi_path(site_key: str, month: str):
+    """The Sentinel-2 NDVI map for a month: beside a drone flight, or a satellite-only month."""
+    for p in (RESULTS / site_key / month / "s2_ndvi.tif", RESULTS / site_key / "satellite" / month / "s2_ndvi.tif"):
+        if p.exists():
+            return p
+    return None
+
+
+def ndvi_months() -> list[str]:
+    """Months with an NDVI map, from the compared flight to the selected one: both flights and any
+    satellite-only months between them (satellite_dates in site.yaml)."""
+    lo, hi = sorted([flight_b, flight_a])
+    extra = [str(m)[:7] for m in (site_setting(site_key, "satellite_dates") or [])]
+    months = sorted({lo, hi, *[m for m in extra if lo < m < hi]})
+    return [m for m in months if ndvi_path(site_key, m) is not None]
+
+
+def short(month: str) -> str:
+    return label(month).split(" (")[0]
+
+
+def mean_ndvi(month: str):
+    n = get_ndvi(site_key, month, f"{site_key}-{boundary_name}")
+    return None if n is None or not np.isfinite(n[0]).any() else float(np.nanmean(n[0]))
+
+
 @st.cache_data(show_spinner=False, max_entries=16)
 def get_ndvi(site_key: str, flight: str, cache_key: str):
-    """(NDVI array, grid, info) for the Sentinel-2 composite around a flight, or None."""
+    """(NDVI array, grid, info) for the Sentinel-2 composite around a month, or None."""
     import json as _json
 
-    p = RESULTS / site_key / flight / "s2_ndvi.tif"
-    if not p.exists():
+    p = ndvi_path(site_key, flight)
+    if p is None:
         return None
     a, g = _read_native(p)
     a[water_share(g) > 0.5] = np.nan   # open water mapped from the drone flights
@@ -475,6 +507,121 @@ def legend_bar(ramp, left: str, right: str, title: str):
                 unsafe_allow_html=True)
 
 
+# ------------------------------------------------------------------ trees from the drone height model, species
+
+def elevation_month():
+    el = site_setting(site_key, "elevation") or {}
+    return str(el.get("date"))[:7] if el.get("date") else None
+
+
+@st.cache_data(show_spinner=False)
+def get_tree_tops(site_key: str, cache_key: str):
+    """Tree tops from the drone height model, with `older` = the 2020 canopy there was already 5 m or taller."""
+    import json as _json
+
+    d = RESULTS / site_key / "elevation"
+    if not (d / "tree_tops.csv").exists():
+        return None
+    tops = pd.read_csv(d / "tree_tops.csv")
+    r, c = S._xy_to_rc(tops[["x", "y"]].to_numpy(float), site.grid)
+    ok = (r >= 0) & (r < site.grid.shape[0]) & (c >= 0) & (c < site.grid.shape[1])
+    inside = np.zeros(len(tops), bool)
+    inside[ok] = site.inside[r[ok], c[ok]] & ~site.water[r[ok], c[ok]]
+    tops = tops[inside].reset_index(drop=True)
+    tops["older"] = False
+    meta = RESULTS / site_key / "meta_chm.tif"
+    if meta.exists():
+        from scipy import ndimage as ndi
+
+        a, g = _read_native(meta)
+        mx = ndi.maximum_filter(np.nan_to_num(a, nan=-1), size=7)      # tallest 2020 value within 3 m
+        r, c = S._xy_to_rc(tops[["x", "y"]].to_numpy(float), g)
+        ok = (r >= 0) & (r < g.shape[0]) & (c >= 0) & (c < g.shape[1])
+        v = np.full(len(tops), -1.0)
+        v[ok] = mx[r[ok], c[ok]]
+        tops["older"] = v >= 5
+    info = _json.loads((d / "canopy_info.json").read_text()) if (d / "canopy_info.json").exists() else {}
+    return tops, info
+
+
+def add_tree_tops(m, f):
+    if f != elevation_month():
+        return
+    t = get_tree_tops(site_key, f"{site_key}-{boundary_name}")
+    if t is None or not len(t[0]):
+        return
+    tops = t[0]
+    arr = np.zeros(site.grid.shape, "uint8")
+    for code, sel in ((2, tops["older"]), (1, ~tops["older"])):
+        S.disks(tops.loc[sel, ["x", "y"]].to_numpy(), np.full(int(sel.sum()), 0.75), site.grid, arr, code)
+    add_overlay(m, overlay("tops", (site_key, boundary_name, f), site, arr),
+                f"Tree crowns 2 m+ from the height model: {len(tops):,} (cyan new since 2020, orange older)", show=False)
+
+
+def inventory_table():
+    p = ROOT / "sites" / site_key / "inventory_summary.csv"
+    return pd.read_csv(p) if p.exists() else None
+
+
+def page_trees():
+    st.subheader("Trees and species")
+    f = elevation_month()
+    t = get_tree_tops(site_key, f"{site_key}-{boundary_name}") if f else None
+    if t is None:
+        st.info("Tree heights need the drone survey's elevation model (DEM). Add it to the site's Drive folder and "
+                "name it under elevation: in site.yaml.")
+        return
+    tops, info = t
+    new, old = tops[~tops["older"]], tops[tops["older"]]
+    land_ha = S.site_summary(site, f)["land_ha"]
+    c = st.columns(4)
+    c[0].metric("Tree crowns 2 m+", f"{len(tops):,}",
+                help="Tree tops in the drone height model: high points at least 2 m above the ground estimate and "
+                     "1.5 m apart. Where crowns have grown together, several trees can show as one crown.")
+    c[1].metric("New since 2020", f"{len(new):,}", help="Crowns where the 2020 satellite height map showed no canopy "
+                "of 5 m or more: mostly the rehabilitation planting.")
+    c[2].metric("Median height (new)", f"{new['height_m'].median():.1f} m" if len(new) else "-",
+                help="Median height of the crowns that are new since 2020.")
+    c[3].metric("Tallest", f"{tops['height_m'].max():.0f} m")
+    st.markdown(f'<p class="pm-note">{len(tops) / land_ha:.0f} crowns per hectare of land. Older crowns '
+                f'({len(old):,}) stand where the 2020 canopy was already 5 m or taller: mostly trees along the '
+                'streams and banks that were there before planting.</p>', unsafe_allow_html=True)
+
+    fig = go.Figure()
+    bins = dict(start=2, end=30, size=1)
+    fig.add_trace(go.Histogram(x=new["height_m"], name="New since 2020", xbins=bins, marker_color="#1f9fb4"))
+    fig.add_trace(go.Histogram(x=old["height_m"], name="Older", xbins=bins, marker_color="#f08c00"))
+    fig.update_layout(barmode="stack", height=300, margin=dict(l=10, r=10, t=30, b=10),
+                      title=f"Tree heights, {short(f)} (drone height model)", xaxis_title="height (m)",
+                      yaxis_title="crowns", legend=dict(orientation="h", y=-0.25))
+    st.plotly_chart(fig, use_container_width=True)
+
+    inv = inventory_table()
+    if inv is not None:
+        st.markdown("**Species (field inventory sample)**")
+        n_new = len(new)
+        tab = pd.DataFrame({
+            "Species": inv["species"],
+            "Share of sample": inv["share_pct"].map(lambda v: f"{v:.1f}%"),
+            "Trees sampled": inv["trees_sampled"],
+            "Mean height, measured (m)": inv["height_mean_m"],
+            "Tallest, measured (m)": inv["height_max_m"],
+            "Mean stem diameter (cm)": inv["dbh_mean_cm"],
+            "Mean crown width (m)": inv["crown_mean_m"],
+            f"Estimated new crowns, {short(f)}": (inv["share_pct"] / 100 * n_new).round().astype(int),
+        })
+        st.dataframe(tab, hide_index=True, use_container_width=True)
+        inv_h = float((inv["height_mean_m"] * inv["trees_sampled"]).sum() / inv["trees_sampled"].sum())
+        st.caption(f"Species, measured heights, stem diameters and crown widths are from the field inventory sample "
+                   f"({int(inv['trees_sampled'].sum()):,} trees). Estimated crowns per species = new crowns from the "
+                   f"height model x the species' share of the sample, assuming the sample is representative. Check: "
+                   f"the height model's new crowns have a mean height of {new['height_m'].mean():.1f} m and the "
+                   f"sample's trees a mean of {inv_h:.1f} m.")
+    st.info("Heights are measured from a ground level estimated from the lowest visible points of the drone "
+            "surface model (the drone survey's bare-ground model, a DTM, would replace it). Each crown is placed with "
+            "latitude and longitude in Downloads.")
+
+
 # ------------------------------------------------------------------ pages
 
 CLOSED_CANOPY_PCT = 80   # above this share of green land, crowns touch and plants cannot be counted one by one
@@ -504,6 +651,14 @@ def under_canopy(xy, f) -> int:
 
 
 def plant_card(col, f):
+    if f == elevation_month():
+        t = get_tree_tops(site_key, f"{site_key}-{boundary_name}")
+        if t is not None and len(t[0]):
+            col.metric("Tree crowns 2 m+", f"{len(t[0]):,}", f"median {t[0]['height_m'].median():.1f} m tall",
+                       delta_color="off",
+                       help=f"Tree tops in the {label(f)} drone height model, at least 2 m tall and 1.5 m apart. "
+                            "Where crowns have grown together several trees can show as one. See Trees and species.")
+            return
     big, young = plants_for(f)
     n_big = None if big is None else len(big)
     n_young = None if young is None else len(young)
@@ -539,18 +694,16 @@ def kpis(f=None):
                        site, dry, 30, 15, 100, 1.5, all_plant_xy(dry))
     plant_ha = float(plant.sum() * site.grid.cell_ha)
     seedlings = planner.seedlings_needed(plant_ha, 3.0, "square", 0.15)["total"]
-    summ, summ_o = S.site_summary(site, f), S.site_summary(site, other)
-    show_delta = other != f and other < f and summ_o["exg_median"] is not None
     if f != flight_a:
         st.markdown(f'<p class="pm-note">Figures below are for <b>{label(f)}</b>, the flight shown in the map.</p>',
                     unsafe_allow_html=True)
     c = st.columns(4)
     plant_card(c[0], dry)
-    c[1].metric("Greenness score", f"{summ['exg_median']:.2f}" if summ["exg_median"] is not None else "-",
-                f"{summ['exg_median'] - summ_o['exg_median']:+.2f} since {label(other).split(' (')[0]}" if show_delta
-                else None,
-                help=f"Median Excess Green index of land in the {label(f)} flight. Relative greenness from an "
-                     "ordinary colour camera, not NDVI.")
+    nd, nd_o = mean_ndvi(f), mean_ndvi(other)
+    c[1].metric("Satellite NDVI", "-" if nd is None else f"{nd:.2f}",
+                f"{nd - nd_o:+.2f} since {short(other)}" if other < f and nd is not None and nd_o is not None else None,
+                help=f"Mean NDVI of the site's land from Sentinel-2 (10 m), median of the clear scenes within about "
+                     f"45 days of {label(f)}. 0 = bare ground, about 0.8 = dense green leaves.")
     c[2].metric("Plantable area", f"{plant_ha:.1f} ha",
                 help=f"Open ground in the {label(dry)} flight, away from water and at least 1.5 m from any "
                      "detected tree or seedling.")
@@ -618,121 +771,131 @@ def compare_slider(fa, fb, height=560):
 
 def map_tabs():
     if flight_a != flight_b:
-        views = ["Slide to compare", label(flight_a), label(flight_b), "Change map"]
+        views = ["Slide to compare", label(flight_a), label(flight_b), "NDVI change"]
     else:
-        views = [label(flight_a), "Change map"]
+        views = [label(flight_a), "NDVI change"]
     view = st.segmented_control("Map view", views, default=views[0], key=f"view-{page}",
                                 label_visibility="collapsed") or views[0]
     if view == "Slide to compare":
         compare_slider(flight_a, flight_b)
         return
-    if view == "Change map":
-        change_block(key=f"mc-{page}")
+    if view == "NDVI change":
+        ndvi_explorer(f"ov-{page}", change_first=True)
         return
     f = flight_a if view == label(flight_a) else flight_b
     m = base_map(site)
     add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), "Drone image")
-    add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
+    n = get_ndvi(site_key, f, f"{site_key}-{boundary_name}")
+    if n is not None:
+        add_overlay(m, ndvi_overlay(("ndvi", f, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {short(f)}",
+                    show=False, opacity=0.8)
     add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
     add_plants(m, f)
+    add_tree_tops(m, f)
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"map-{view}-{page}")
     st.markdown('<p class="pm-note">Tap the layers icon (top right of the map) to switch layers.</p>',
                 unsafe_allow_html=True)
 
 
-def change_block(key):
-    ch = S.change_map(site.cover[flight_b], site.cover[flight_a])
-    ch[site.water] = 255
-    ca = site.grid.cell_ha
-    gained, lost = (ch == 1).sum() * ca, (ch == 2).sum() * ca
-    if S.season(flight_a) != S.season(flight_b):
-        st.warning(f"{label(flight_b)} and {label(flight_a)} are from different seasons. Most of the change "
-                   "shown is the rains greening or drying the grass, not planting or clearing. Compare flights "
-                   "from the same season for real change.")
-    c = st.columns(3)
-    c[0].metric("Became green", f"{gained:.2f} ha")
-    c[1].metric("Lost green cover", f"{lost:.2f} ha")
-    c[2].metric("Net change", f"{gained - lost:+.2f} ha")
-    m = base_map(site)
-    add_overlay(m, get_rgb_overlay(site_key, flight_a, site, f"{site_key}-{flight_a}-{boundary_name}"), "Drone image", opacity=0.6)
-    add_overlay(m, overlay("change", (flight_a, flight_b, site_key, boundary_name), site, ch), "Change")
-    add_boundary(m, boundary_gdf)
-    show_map(m, key=key)
-    st.caption(f"Green = became green, red = lost green cover, from {label(flight_b)} to {label(flight_a)}. "
-               f"A 0.5 m cell counts as green when at least {S.GREEN_CELL_PCT}% of it is green.")
-
-
 def growth_chart():
-    rows = [S.site_summary(site, f) for f in flights]
-    df = pd.DataFrame(rows)
-    df["date"] = pd.to_datetime(df["flight"] + "-15")
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=df["date"], y=df["green_cover_pct_of_land"], mode="lines+markers",
-                             name="Green cover % (drone)", line=dict(color="#2e8b57", width=3)))
     s2df = get_s2(site_key)
     if s2df is not None:
         from plantmore.s2 import monthly
 
         mo = monthly(s2df)
-        fig.add_trace(go.Scatter(x=mo["month"], y=mo["ndvi"] * 100, mode="lines", name="Satellite NDVI x 100",
-                                 line=dict(color="#7a9cc6", width=1.5), yaxis="y"))
-    fig.update_layout(height=300, margin=dict(l=10, r=10, t=30, b=10), title="Vegetation growth trend",
-                      yaxis_title="%", legend=dict(orientation="h", y=-0.25))
+        fig.add_trace(go.Scatter(x=mo["month"], y=mo["ndvi"], mode="lines", name="Monthly NDVI",
+                                 line=dict(color="#9bbfa8", width=1.5)))
+    ms = [m for m in sorted(set(flights) | set(ndvi_months())) if mean_ndvi(m) is not None]
+    if ms:
+        fig.add_trace(go.Scatter(x=pd.to_datetime([m + "-15" for m in ms]), y=[mean_ndvi(m) for m in ms],
+                                 mode="lines+markers+text", name="Dry-season maps",
+                                 text=[f"{mean_ndvi(m):.2f}" for m in ms], textposition="top center",
+                                 line=dict(color="#1f6b45", width=3), marker=dict(size=10)))
+    fig.update_layout(height=300, margin=dict(l=10, r=10, t=30, b=10), title="Vegetation trend (satellite NDVI)",
+                      yaxis_title="NDVI", yaxis_range=[0, 1], legend=dict(orientation="h", y=-0.25))
     st.plotly_chart(fig, use_container_width=True)
 
 
-def cover_donut():
-    plant = plantable_now()
-    ca = site.grid.cell_ha
-    c = site.cover[flight_a]
-    valid = np.isfinite(c)
-    land = valid & ~site.water
-    green = float(np.nansum(c[land]) / 100 * ca)
-    water = float((site.water & valid).sum() * ca)
-    plant_ha = float((plant & valid).sum() * ca)
-    other = max(0.0, float(land.sum() * ca) - green - plant_ha)
-    df = pd.DataFrame({"class": ["Green vegetation", "Plantable open ground", "Other open ground", "Water"],
-                       "ha": [green, plant_ha, other, water]})
-    fig = px.pie(df, names="class", values="ha", hole=0.55, title="Land cover",
-                 color="class", color_discrete_map={"Green vegetation": "#2e8b57", "Plantable open ground": "#f5c400",
-                                                    "Other open ground": "#c8b79a", "Water": "#1e78e6"})
-    fig.update_traces(textinfo="percent", hovertemplate="%{label}: %{value:.2f} ha")
+def cover_donut(f=None):
+    f = f or flight_a
+    n = get_ndvi(site_key, f, f"{site_key}-{boundary_name}")
+    if n is None:
+        return
+    a = n[0][np.isfinite(n[0])]
+    px_ha = n[1].res ** 2 / 10_000
+    water = float((site.water & site.inside).sum() * site.grid.cell_ha)
+    df = pd.DataFrame({"class": [f"Dense vegetation (NDVI {NDVI_DENSE}+)", f"Moderate ({NDVI_MODERATE}-{NDVI_DENSE})",
+                                 f"Sparse or bare (under {NDVI_MODERATE})", "Water"],
+                       "ha": [float((a >= NDVI_DENSE).sum() * px_ha),
+                              float(((a >= NDVI_MODERATE) & (a < NDVI_DENSE)).sum() * px_ha),
+                              float((a < NDVI_MODERATE).sum() * px_ha), water]})
+    colours = ["#1f6b45", "#7cc36a", "#d9c58f", "#1e78e6"]
+    fig = px.pie(df, names="class", values="ha", hole=0.55, title=f"Land cover, {short(f)} (satellite NDVI)",
+                 color="class", color_discrete_map=dict(zip(df["class"], colours)))
+    fig.update_traces(textinfo="percent", hovertemplate="%{label}: %{value:.1f} ha")
     fig.update_layout(height=300, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=-0.15))
     st.plotly_chart(fig, use_container_width=True)
-    st.caption(f"Green vegetation from {label(flight_a)}; plantable ground from {label(dry_flight)}.")
 
 
 def page_overview():
-    kpis(card_flight())
+    f = card_flight()
+    kpis(f)
     map_tabs()
     a, b = st.columns(2)
     with a:
         growth_chart()
     with b:
-        cover_donut()
+        cover_donut(f)
 
 
 def page_map():
-    f = flight_a
+    choices = [flight_a, flight_b] if flight_b != flight_a else [flight_a]
+    pick = st.segmented_control("Flight", [label(f) for f in choices], default=label(choices[0]), key="map-flight",
+                                label_visibility="collapsed") or label(choices[0])
+    f = choices[[label(x) for x in choices].index(pick)]
+    dry, _ = S.pick_dry_flight([x for x in flights if x <= f] or flights)
+    plant = _plantable((site_key, boundary_name, dry, 30, 15, 100, 1.5, min_score),
+                       site, dry, 30, 15, 100, 1.5, all_plant_xy(dry))
     m = base_map(site, 640)
-    add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), f"Drone image {label(f)}")
-    add_overlay(m, overlay("cover", (f, site_key, boundary_name), site), "Green cover", show=False, opacity=0.8)
+    add_overlay(m, get_rgb_overlay(site_key, f, site, f"{site_key}-{f}-{boundary_name}"), f"Drone image {short(f)}")
+    n = get_ndvi(site_key, f, f"{site_key}-{boundary_name}")
+    if n is not None:
+        add_overlay(m, ndvi_overlay(("ndvi", f, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {short(f)}",
+                    show=False, opacity=0.8)
     add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
-    add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
+    add_overlay(m, overlay("plantable", (site_key, boundary_name, dry, 30, 15, 1.5, min_score), site, plant),
+                f"Plantable ground {short(dry)}", show=False)
     add_plants(m, f)
+    add_tree_tops(m, f)
     add_boundary(m, boundary_gdf)
-    show_map(m, key="map-full", height=640)
+    show_map(m, key=f"map-full-{f}", height=640)
     st.caption("Use the layer list (top right) to switch layers on and off.")
 
 
 def page_change():
     st.subheader("Change analysis")
-    change_block(key="change-page")
-    rows = [S.site_summary(site, f) for f in flights]
-    st.dataframe(pd.DataFrame(rows)[["flight", "season", "land_ha", "water_ha", "green_cover_ha",
-                                     "green_cover_pct_of_land", "exg_median"]].rename(columns=NICE), hide_index=True,
-                 use_container_width=True)
+    st.markdown(f'<p class="pm-note">Vegetation change from the satellite NDVI, {short(min(flight_a, flight_b))} to '
+                f'{short(max(flight_a, flight_b))}, with any satellite-only years in between.</p>', unsafe_allow_html=True)
+    ndvi_explorer("change", change_first=True)
+    months = ndvi_months()
+    rows = []
+    for mo in months:
+        n = get_ndvi(site_key, mo, f"{site_key}-{boundary_name}")
+        a = n[0][np.isfinite(n[0])]
+        px_ha = n[1].res ** 2 / 10_000
+        rows.append({"Month": short(mo), "Source": "Drone flight + satellite" if mo in flights else "Satellite only",
+                     "Clear scenes": n[2].get("n_scenes"), "Mean NDVI": round(float(a.mean()), 2) if a.size else None,
+                     f"Dense vegetation, NDVI {NDVI_DENSE}+ (ha)": round(float((a >= NDVI_DENSE).sum() * px_ha), 1),
+                     f"Moderate, {NDVI_MODERATE}-{NDVI_DENSE} (ha)":
+                         round(float(((a >= NDVI_MODERATE) & (a < NDVI_DENSE)).sum() * px_ha), 1),
+                     f"Sparse or bare, under {NDVI_MODERATE} (ha)": round(float((a < NDVI_MODERATE).sum() * px_ha), 1)})
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.markdown("**Drone images**")
+    if flight_a != flight_b:
+        compare_slider(flight_a, flight_b, height=480)
 
 
 def page_zones():
@@ -750,13 +913,14 @@ def page_zones():
     txy = all_plant_xy(dry_flight)
     tab = S.zone_table(zones, zid, site.grid, site.cover[flight_a], site.water, plant,
                        planner.seedlings_per_ha(3.0), 0.15, trees_xy=txy if len(txy) else None)
+    tab = with_zone_ndvi(tab, zones, zid, flight_a)
     m = base_map(site, 480)
     add_overlay(m, get_rgb_overlay(site_key, flight_a, site, f"{site_key}-{flight_a}-{boundary_name}"), "Drone image")
     add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="zones-map", height=480)
     st.dataframe(tab.rename(columns=NICE), hide_index=True, use_container_width=True)
-    st.caption(f"Green cover from {label(flight_a)}; plantable ground, trees and young plants from "
+    st.caption(f"Mean NDVI from the satellite map of {label(flight_a)}; plantable ground, trees and young plants from "
                f"{label(dry_flight)}; seedlings at 3 x 3 m plus 15%. Change spacing in the Planting planner. "
                + ("Zones: uploaded map." if zf is not None else "Zones: temporary blocks, not official."))
     st.download_button("Download zone table (CSV)", tab.rename(columns=NICE).to_csv(index=False), f"zones_{site_key}.csv", "text/csv")
@@ -852,20 +1016,8 @@ def page_satellite():
                "next). Few cloud-free scenes exist in the rains, so those bars rest on fewer dates (hover to see "
                "how many). The latest dry season is still in progress.")
 
-    ndvi_maps()
-
-    st.markdown("**Satellite and drone at the drone flight dates**")
-    rows = []
-    for f in flights:
-        t0 = pd.Timestamp(f + "-15")
-        near = d[(d["date"] - t0).abs() <= pd.Timedelta(days=45)]
-        rows.append({"Flight": label(f), "Drone green cover (% of land)": S.site_summary(site, f)["green_cover_pct_of_land"],
-                     "Satellite NDVI (within 45 days)": round(float(near["ndvi"].median()), 2) if len(near) else None,
-                     "Satellite dates used": len(near)})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    st.caption("Both go down in the dry season and up in the rains, so they agree in direction. They measure "
-               "different things: drone green cover is the share of ground that looks green at 10 cm; satellite "
-               "NDVI is how much healthy leaf there is in each 10 m square, using near-infrared light.")
+    st.markdown("**NDVI maps**")
+    ndvi_explorer("trend", change_first=False)
 
     c = st.columns(3)
     c[0].metric("Clear scenes", f"{len(df):,}")
@@ -876,54 +1028,74 @@ def page_satellite():
                "Dotted lines mark drone flights. This shows the whole site's greening and drying, not individual trees.")
 
 
-def ndvi_maps():
-    """NDVI maps from Sentinel-2 around flight A and flight B, and the change between them."""
-    st.markdown("**NDVI maps at the drone flight dates**")
-    na = get_ndvi(site_key, flight_a, f"{site_key}-{boundary_name}")
-    nb = get_ndvi(site_key, flight_b, f"{site_key}-{boundary_name}")
-    if na is None and nb is None:
-        st.info("The NDVI maps for the flight dates have not been made yet. They are made automatically with the "
-                "weekly satellite update.")
+def ndvi_change_codes(d: np.ndarray) -> np.ndarray:
+    """1 greener, 2 less green, 0 about the same, 255 no data, from an NDVI difference."""
+    out = np.full(d.shape, 255, "uint8")
+    ok = np.isfinite(d)
+    out[ok] = 0
+    out[ok & (d >= NDVI_STEP)] = 1
+    out[ok & (d <= -NDVI_STEP)] = 2
+    return out
+
+
+def ndvi_explorer(key: str, change_first: bool = True):
+    """Satellite NDVI maps for every month from the compared flight to the selected one (drone flights
+    and satellite-only months between them), and the change between them."""
+    months = ndvi_months()
+    if not months:
+        st.info("The satellite NDVI maps have not been made yet. They are made automatically with the weekly "
+                "satellite update.")
         return
-    views = [f"NDVI {label(flight_a)}"]
-    if flight_b != flight_a:
-        views += [f"NDVI {label(flight_b)}", "NDVI change"]
-    view = st.segmented_control("NDVI view", views, default=views[0], key="ndvi-view",
+    maps = {m: get_ndvi(site_key, m, f"{site_key}-{boundary_name}") for m in months}
+    cols = st.columns(len(months))
+    prev = None
+    for col, m in zip(cols, months):
+        v = mean_ndvi(m)
+        info = maps[m][2]
+        src = "drone flight month" if m in flights else "satellite only"
+        col.metric(f"NDVI {short(m)}", "-" if v is None else f"{v:.2f}",
+                   None if prev is None or v is None else f"{v - prev:+.2f} since {short(months[months.index(m) - 1])}",
+                   help=f"Mean NDVI of the site's land ({src}): median of {info.get('n_scenes', '?')} clear Sentinel-2 "
+                        f"scenes between {info.get('window', ['?', '?'])[0]} and {info.get('window', ['?', '?'])[1]}.")
+        prev = v
+    pairs = [(months[i], months[i + 1]) for i in range(len(months) - 1)]
+    if len(months) > 2:
+        pairs = [(months[0], months[-1])] + pairs
+    change_views = [f"Change {short(a)} to {short(b)}" for a, b in pairs]
+    map_views = [f"NDVI {short(m)}" for m in months]
+    views = (change_views + map_views) if change_first else (map_views + change_views)
+    view = st.segmented_control("NDVI view", views, default=views[0], key=f"ndvi-view-{key}",
                                 label_visibility="collapsed") or views[0]
-    c = st.columns(3)
-    for col, f, n in ((c[0], flight_a, na), (c[1], flight_b, nb)) if flight_b != flight_a else ((c[0], flight_a, na),):
-        col.metric(f"Mean NDVI, {label(f).split(' (')[0]}",
-                   f"{np.nanmean(n[0]):.2f}" if n is not None and np.isfinite(n[0]).any() else "-",
-                   help=None if n is None else f"Median of {n[2].get('n_scenes', '?')} clear Sentinel-2 scenes "
-                   f"between {n[2].get('window', ['?', '?'])[0]} and {n[2].get('window', ['?', '?'])[1]}.")
     m = base_map(site)
-    if view == "NDVI change":
-        if na is None or nb is None:
-            st.info("NDVI change needs maps for both flights.")
-            return
-        d = na[0] - nb[0]
-        c[2].metric("Mean NDVI change", f"{np.nanmean(d):+.2f}")
-        add_overlay(m, ndvi_overlay(("chg", flight_a, flight_b, site_key, boundary_name), d, na[1], True),
-                    f"NDVI change, {label(flight_b).split(' (')[0]} to {label(flight_a).split(' (')[0]}", opacity=0.85)
+    if view in change_views:
+        a, b = pairs[change_views.index(view)]
+        d = maps[b][0] - maps[a][0]
+        codes = ndvi_change_codes(d)
+        px_ha = maps[b][1].res ** 2 / 10_000
+        c = st.columns(3)
+        c[0].metric("Greener", f"{(codes == 1).sum() * px_ha:.1f} ha", help=f"NDVI rose by {NDVI_STEP} or more.")
+        c[1].metric("Less green", f"{(codes == 2).sum() * px_ha:.1f} ha", help=f"NDVI fell by {NDVI_STEP} or more.")
+        c[2].metric("About the same", f"{(codes == 0).sum() * px_ha:.1f} ha")
+        add_overlay(m, ndvi_overlay(("chg", a, b, site_key, boundary_name), d, maps[b][1], True),
+                    f"NDVI change, {short(a)} to {short(b)}", opacity=0.85)
     else:
-        f, n = (flight_a, na) if view == views[0] else (flight_b, nb)
-        if n is None:
-            st.info(f"No NDVI map for {label(f)} yet.")
-            return
-        add_overlay(m, ndvi_overlay(("ndvi", f, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {label(f)}",
-                    opacity=0.85)
-        if n[2].get("n_scenes", 0) < 3:
-            st.warning(f"Only {n[2].get('n_scenes', 0)} clear satellite scene(s) near {label(f)} (rainy-season "
-                       "cloud), so this map is less reliable than the others.")
+        mo = months[map_views.index(view)]
+        add_overlay(m, ndvi_overlay(("ndvi", mo, site_key, boundary_name), maps[mo][0], maps[mo][1]),
+                    f"Satellite NDVI {short(mo)}", opacity=0.85)
+        if maps[mo][2].get("n_scenes", 0) < 3:
+            st.warning(f"Only {maps[mo][2].get('n_scenes', 0)} clear satellite scene(s) near {short(mo)} "
+                       "(rainy-season cloud), so this map is less reliable than the others.")
     add_boundary(m, boundary_gdf)
-    show_map(m, key=f"ndvi-map-{view}", height=440)
-    if view == "NDVI change":
+    show_map(m, key=f"ndvi-map-{key}-{view}", height=460)
+    if view in change_views:
         legend_bar(render.CHANGE_RAMP, "-0.3 (less green)", "+0.3 (greener)", "NDVI change")
     else:
         legend_bar(render.NDVI_RAMP, "0 (bare / dry)", "0.9 (dense green leaf)", "NDVI")
-    st.caption("Each map is the median of the clear Sentinel-2 scenes within about 45 days of the drone flight, "
-               "10 m pixels (each square is 10 x 10 m, so it shows patches, not single trees). Clouds, shadow and "
-               "open water (from the drone water map) are removed. Compare flights from the same season: the rains raise NDVI everywhere.")
+    sat_only = [short(x) for x in months if x not in flights]
+    st.caption("Each map is the median NDVI of the clear Sentinel-2 scenes within about 45 days of that month, "
+               "10 m pixels (each square is 10 x 10 m: patches, not single trees). Clouds, shadow and open water are "
+               "removed. All months are from the dry season, so the rains do not affect the comparison."
+               + (f" {', '.join(sat_only)}: satellite only, no drone flight." if sat_only else ""))
 
 
 def plants_table(flight) -> pd.DataFrame:
@@ -941,13 +1113,40 @@ def plants_table(flight) -> pd.DataFrame:
         columns=["Type", "Latitude", "Longitude", "Crown across, east-west (m)", "Crown across, north-south (m)", "Confidence"])
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def ndvi_on_grid(site_key: str, month: str, cache_key: str):
+    p = ndvi_path(site_key, month)
+    if p is None:
+        return None
+    a = S.read_on_grid(p, site.grid, resampling="nearest")
+    a[~site.inside | site.water] = np.nan
+    return a
+
+
+def with_zone_ndvi(tab: pd.DataFrame, zones, zid: np.ndarray, month: str) -> pd.DataFrame:
+    """Replace the drone green cover column with the zone's mean satellite NDVI."""
+    tab = tab.drop(columns=["green_cover_pct"], errors="ignore")
+    nd = ndvi_on_grid(site_key, month, f"{site_key}-{boundary_name}")
+    if nd is None:
+        return tab
+    ok = np.isfinite(nd) & (zid > 0)
+    n = len(zones)
+    sums = np.bincount(zid[ok], weights=nd[ok], minlength=n + 1)[1:]
+    cnt = np.bincount(zid[ok], minlength=n + 1)[1:]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        means = np.where(cnt > 0, sums / cnt, np.nan)
+    by_zone = dict(zip(zones["zone"].values, means))
+    tab.insert(min(5, len(tab.columns)), f"Mean NDVI {short(month)}", tab["zone"].map(by_zone).round(2))
+    return tab
+
+
 def zones_now() -> pd.DataFrame:
     zones = S.grid_zones(boundary_gdf, size_m=BLOCK_M)
     zid = S.zone_raster(zones, site.grid)
     txy = all_plant_xy(dry_flight)
     tab = S.zone_table(zones, zid, site.grid, site.cover[flight_a], site.water, plantable_now(),
                        planner.seedlings_per_ha(3.0), REPLACEMENTS, trees_xy=txy if len(txy) else None)
-    return tab.rename(columns=NICE)
+    return with_zone_ndvi(tab, zones, zid, flight_a).rename(columns=NICE)
 
 
 def kpi_values():
@@ -959,7 +1158,12 @@ def kpi_values():
     earlier, xy = plant_xy_earlier(dry_flight)
     if closed_canopy(dry_flight) and earlier is not None:
         first = (f"{label(earlier).split(' (')[0]} plants under canopy", f"{under_canopy(xy, dry_flight):,}")
-    return [first, ("Greenness score", f"{summ_a['exg_median']:.2f}"),
+    if dry_flight == elevation_month():
+        t = get_tree_tops(site_key, f"{site_key}-{boundary_name}")
+        if t is not None:
+            first = ("Tree crowns 2 m+ (height model)", f"{len(t[0]):,}")
+    nd = mean_ndvi(flight_a)
+    return [first, ("Satellite NDVI", "-" if nd is None else f"{nd:.2f}"),
             ("Plantable area", f"{plant_ha:.1f} ha"), ("Seedlings (3 x 3 m + 15%)", f"{seed:,}")]
 
 
@@ -969,30 +1173,27 @@ def build_package() -> bytes:
     from plantmore import export as E
 
     g = site.grid
-    ch = S.change_map(site.cover[flight_b], site.cover[flight_a]).astype("uint8")
-    ch[site.water | ~site.inside] = 255
     files = {
-        f"green_cover_{flight_a}.tif": E.geotiff_bytes(E.cover_layer(np.where(site.inside, site.cover[flight_a], np.nan)),
-                                                       g.transform, g.crs, 255, ["green cover %"]),
         "water.tif": E.geotiff_bytes(site.water.astype("uint8"), g.transform, g.crs, None, ["water"]),
         "plantable.tif": E.geotiff_bytes(plantable_now().astype("uint8"), g.transform, g.crs, None, ["plantable"]),
-        f"change_{flight_b}_to_{flight_a}.tif": E.geotiff_bytes(ch, g.transform, g.crs, 255, ["change"]),
         "boundary.geojson": boundary_gdf.to_crs(4326).to_json(),
         "zones.csv": zones_now().to_csv(index=False),
     }
-    if flight_b != flight_a:
-        files[f"green_cover_{flight_b}.tif"] = E.geotiff_bytes(
-            E.cover_layer(np.where(site.inside, site.cover[flight_b], np.nan)), g.transform, g.crs, 255, ["green cover %"])
-    exg = RESULTS / site_key / flight_a / "greenness_exg_app.tif"
-    if exg.exists():
-        files[f"greenness_{flight_a}.tif"] = exg.read_bytes()
+    months = ndvi_months()
+    for mo in months:
+        files[f"ndvi_{mo}.tif"] = ndvi_path(site_key, mo).read_bytes()
+    if len(months) >= 2:
+        a, b = get_ndvi(site_key, months[0], f"{site_key}-{boundary_name}"), get_ndvi(site_key, months[-1], f"{site_key}-{boundary_name}")
+        files[f"ndvi_change_{months[0]}_to_{months[-1]}.tif"] = E.geotiff_bytes(
+            (b[0] - a[0]).astype("float32"), b[1].transform, b[1].crs, None, ["NDVI change"])
+    el = RESULTS / site_key / "elevation"
+    if (el / "tree_tops.csv").exists():
+        files["tree_crowns_height_model.csv"] = (el / "tree_tops.csv").read_bytes()
+    if (el / "canopy_height_05m.tif").exists():
+        files["canopy_height_05m.tif"] = (el / "canopy_height_05m.tif").read_bytes()
     pt = plants_table(dry_flight)
     files[f"plants_{dry_flight}.csv"] = pt.to_csv(index=False)
     files[f"plants_{dry_flight}.geojson"] = E.plants_geojson(pt)
-    for f in {flight_a, flight_b}:
-        p = RESULTS / site_key / f / "s2_ndvi.tif"
-        if p.exists():
-            files[f"ndvi_{f}.tif"] = p.read_bytes()
     for name in ("meta_chm.tif", "meta_treetops.csv"):
         p = RESULTS / site_key / name
         if p.exists():
@@ -1006,7 +1207,8 @@ def build_package() -> bytes:
 
 def bulletin_zones() -> pd.DataFrame:
     z = zones_now().sort_values("Plantable (ha)", ascending=False)
-    keep = [c for c in ["Zone", "Land (ha)", "Green cover (%)", "Plantable (ha)", "Seedlings", "Trees"] if c in z.columns]
+    keep = [c for c in ["Zone", "Land (ha)", f"Mean NDVI {short(flight_a)}", "Plantable (ha)", "Seedlings", "Trees"]
+            if c in z.columns]
     return z[keep]
 
 
@@ -1015,26 +1217,23 @@ def build_bulletin() -> bytes:
 
     rgb = S.read_on_grid(RESULTS / site_key / flight_a / "rgb_display.tif", site.grid, bands=[1, 2, 3])
     rgb[:, ~site.inside] = np.nan
-    ch = S.change_map(site.cover[flight_b], site.cover[flight_a])
-    ch[site.water | ~site.inside] = 255
     big, young = plants_for(flight_a)
-    ndvi = {}
-    for k, f in (("a", flight_a), ("b", flight_b)):
-        n = get_ndvi(site_key, f, f"{site_key}-{boundary_name}")
-        ndvi[k] = None
-        if n is not None:
-            ndvi[k] = S.read_on_grid(RESULTS / site_key / f / "s2_ndvi.tif", site.grid, resampling="nearest")
-            ndvi[k][~site.inside] = np.nan
+    ndvi = {"a": ndvi_on_grid(site_key, flight_a, f"{site_key}-{boundary_name}"),
+            "b": ndvi_on_grid(site_key, flight_b, f"{site_key}-{boundary_name}")}
+    lo, hi = sorted([flight_b, flight_a])
+    na, nb = ndvi_on_grid(site_key, lo, f"{site_key}-{boundary_name}"), ndvi_on_grid(site_key, hi, f"{site_key}-{boundary_name}")
+    ch = ndvi_change_codes(nb - na) if na is not None and nb is not None else np.full(site.grid.shape, 255, "uint8")
     info = {"site": site_title(site_key), "flight_a": label(flight_a), "flight_b": label(flight_b),
             "dry_flight": label(dry_flight), "kpis": kpi_values(),
+            "change_title": f"Satellite NDVI change, {short(lo)} to {short(hi)} (10 m)",
+            "change_legend": (f"Greener (NDVI +{NDVI_STEP} or more)", f"Less green (NDVI -{NDVI_STEP} or more)"),
             "notes": [f"Tree and seedling counts from {label(dry_flight)}; uncalibrated until checked in field plots.",
                       f"Plantable ground: under {OPEN_MAX_PCT}% green, {WATER_BUFFER_M} m from water, 1.5 m from "
                       "detected plants; roads and paths not removed.",
-                      "Greenness is Excess Green from an ordinary colour camera, not NDVI.",
-                      "Satellite NDVI: Sentinel-2 median within about 45 days of each flight, 10 m pixels.",
+                      "Vegetation and change: Sentinel-2 NDVI, median of clear scenes within about 45 days of each "
+                      "flight, 10 m pixels.",
                       f"Zones are temporary {BLOCK_M} m blocks until the department's zones are added."],
-            "refs": ["Woebbecke et al. 1995, Trans. ASAE 38:259 (Excess Green)",
-                     "Weinstein et al. 2020, Methods Ecol. Evol. 11:1743 (DeepForest)",
+            "refs": ["Weinstein et al. 2020, Methods Ecol. Evol. 11:1743 (DeepForest)",
                      "Tucker 1979, Remote Sens. Environ. 8:127 (NDVI)",
                      "Drusch et al. 2012, Remote Sens. Environ. 120:25 (Sentinel-2)"]}
     pdf = E.bulletin_pdf(info, rgb, site.grid,
@@ -1067,7 +1266,7 @@ def page_downloads():
                                f"GeoForest_bulletin_{site_key}_{flight_a}.pdf", "application/pdf", type="primary")
     with b:
         st.markdown("**Map data package (zip)**")
-        st.caption("GeoTIFF maps (green cover, water, plantable ground, change, satellite NDVI, tree height before "
+        st.caption("GeoTIFF maps (satellite NDVI and NDVI change, water, plantable ground, canopy height, tree height before "
                    "planting), every plant with latitude and longitude (CSV and GeoJSON), zone table and site "
                    "boundary. Opens in QGIS or ArcGIS.")
         if st.session_state.get("zip_key") != key:
@@ -1220,40 +1419,41 @@ def page_about():
     st.markdown(f"""
 **What the app shows**
 
-- **Green cover**: share of land covered by any green vegetation (trees, shrubs, grass), from the drone images
-  at 10 cm. Water is excluded. A pixel is green when its Excess Green index (2G - R - B over R + G + B) is above 0.05.
-- **Greenness score**: median Excess Green of the land. It is a relative score from an ordinary colour camera,
-  not NDVI, which needs a near-infrared camera.
+- **Vegetation (NDVI)**: from Sentinel-2 satellite images (10 m), which carry a near-infrared band. NDVI =
+  (near-infrared - red) / (near-infrared + red); about 0 for bare ground, about 0.8 for dense green leaves. Each
+  map is the median of the clear scenes within about 45 days of the month shown. The drone's ordinary colour
+  camera has no near-infrared band, so vegetation figures come from the satellite.
 - **Water**: grey, smooth, unsaturated areas found in at least half of the flights.
 - **Larger trees**: crowns found with DeepForest, a pre-trained deep-learning crown detector, on 10 cm images.
   Each has a confidence score (0-1) for how sure the detector is.
 - **Young trees and seedlings**: small, round, strongly green crowns (about 0.45-2.3 m across) found on the
   full-detail 3 cm image. Both counts are reliable in dry-season flights and uncalibrated until checked
   against hand counts. Crown size is width seen from above, not height.
-- **Change**: 0.5 m cells that became green or lost green cover between two flights. Compare flights from the
-  same season; otherwise rainfall dominates.
+- **Change**: difference in NDVI between two dry-season months (the two flights and Dec 2024 between them). A
+  rise of 0.1 or more counts as greener, a fall of 0.1 or more as less green.
 - **Plantable ground**: open ground in a dry-season flight (when grass is brown), away from water and from every
   detected tree or seedling. Roads, paths and buildings inside the boundary are not separated yet.
 - **Seedlings**: square spacing s gives 10,000 / s² per hectare (3 x 3 m = 1,111); triangular gives
   10,000 / (0.866 x s²); plus an allowance for replacing seedlings that die.
 - **Vegetation trend**: Sentinel-2 NDVI (10 m), updated weekly. Compare the same season each year: the
   dry-season/rainy-season swing is larger than the year-to-year change.
-- **Satellite NDVI maps**: for each drone flight, the median NDVI of clear Sentinel-2 scenes within about 45 days,
-  at 10 m. The change map subtracts the two. They show patches of greening or drying, not single trees.
+- **Tree crowns and heights**: from the drone survey's surface model (DEM). Ground level is estimated from the
+  lowest visible points (lowest point per 5 m block, lowest block within 15 m, smoothed over 5 m); tree tops are
+  high points at least 2 m above it and 1.5 m apart. Crowns that have grown together can show as one.
 - **Tree height before planting**: the Meta and World Resources Institute 1 m canopy height map. Over this site
   it comes from satellite images of January 2020, so it shows the trees that stood before the 2022 planting and
   cannot see seedlings. Tall tree tops are its local high points, 5 m or taller and 3 m apart.
-- **Species**: not identified. An ordinary colour camera cannot reliably tell species apart without labelled
-  examples of each species from the field.
+- **Species**: from the field inventory sample (species, measured height, stem diameter, crown width). The
+  drone cannot tell species apart, so crowns per species are estimated from the sample's shares.
 
 **Data**: drone orthomosaics (RGB, 2-4 cm) from the project's Google Drive folder, processed automatically
-when a new flight is added. Sentinel-2 Level-2A from Microsoft Planetary Computer.
+when a new flight is added; the survey's elevation model (DEM). Sentinel-2 Level-2A from Microsoft Planetary
+Computer. Field inventory sample from the rehabilitation team.
 
 **Settings fixed in the app**: tree confidence {MIN_SCORE}; open ground = less than {OPEN_MAX_PCT}% green;
 {WATER_BUFFER_M} m from water; half a spacing from existing plants; {REPLACEMENTS:.0%} extra seedlings;
-temporary {BLOCK_M} m blocks until the department's zones are added. The green threshold (Excess Green above 0.05)
-and the seedling size and shape limits are site parameters for this imagery, not values from the references
-below; their accuracy is measured against field counts.
+temporary {BLOCK_M} m blocks until the department's zones are added. Open ground (for plantable area) is read from
+the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is green (Excess Green above 0.05).
 """)
     references_block()
     rows = [site.summaries[f] for f in flights]
@@ -1261,7 +1461,7 @@ below; their accuracy is measured against field counts.
 
 
 {
-    "Overview": page_overview, "Map": page_map, "Change analysis": page_change,
+    "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and species": page_trees,
     "Management zones": page_zones, "Planting planner": page_planner, "Vegetation trend": page_satellite,
     "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
 }[page]()

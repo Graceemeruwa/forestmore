@@ -49,15 +49,15 @@ Created: {today}
 Coordinate system: {crs} (UTM zone 31N, metres). Grid cell: {res} m.
 
 Files
-- green_cover_{fa}.tif / green_cover_{fb}.tif : % of each cell that is green (Excess Green > 0.05), 0-100, 255 = no data
-- greenness_{fa}.tif : mean Excess Green index per cell (float, NaN = no data)
-- water.tif : 1 = open water
-- plantable.tif : 1 = plantable open ground (dry-season flight {dry})
-- change_{fb}_to_{fa}.tif : 0 not green both, 1 became green, 2 lost green cover, 3 green both, 255 no data
-- ndvi_{fa}.tif / ndvi_{fb}.tif : Sentinel-2 NDVI median composite (10 m), if available
-- plants_{dry}.csv / plants_{dry}.geojson : every detected tree and young plant with latitude, longitude, crown size
+- ndvi_<YYYY-MM>.tif : Sentinel-2 NDVI, median of clear scenes within about 45 days of that month (10 m)
+- ndvi_change_<from>_to_<to>.tif : NDVI difference (later minus earlier), 10 m
+- water.tif : 1 = open water (reservoir extent from all drone flights)
+- plantable.tif : 1 = plantable open ground (drone flight {dry})
+- plants_{dry}.csv / plants_{dry}.geojson : trees and young plants found in the drone image, latitude, longitude, crown size
+- tree_crowns_height_model.csv : tree tops from the drone height model, latitude, longitude, height (m), if available
+- canopy_height_05m.tif : canopy height above the estimated ground (m), drone height model, if available
 - zones.csv : per-zone summary; boundary.geojson : site boundary
-Counts and areas are estimates until checked against field plots.
+Counts, heights and areas are estimates until checked against field plots.
 """
 
 
@@ -169,9 +169,11 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
         ax2.imshow(_rgb_image(rgb).mean(axis=2), extent=ext, cmap="gray", vmin=0, vmax=255, alpha=0.55)
         ch = np.ma.masked_where(~np.isin(change, [1, 2]), change)
         ax2.imshow(ch, extent=ext, cmap=ListedColormap(["#28aa3c", "#dc3228"]), vmin=1, vmax=2, interpolation="nearest")
-        ax2.legend(handles=[Patch(color="#28aa3c", label="Became green"), Patch(color="#dc3228", label="Lost green cover")],
+        gain, loss = info.get("change_legend", ("Became green", "Lost green cover"))
+        ax2.legend(handles=[Patch(color="#28aa3c", label=gain), Patch(color="#dc3228", label=loss)],
                    loc="lower right", fontsize=7, framealpha=0.9)
-        ax2.set_title(f"Change in green cover, {info['flight_b']} to {info['flight_a']}", fontsize=8.5, loc="left")
+        ax2.set_title(info.get("change_title", f"Change in green cover, {info['flight_b']} to {info['flight_a']}"),
+                      fontsize=8.5, loc="left")
         ax2.set_xticks([]); ax2.set_yticks([])
         _scalebar(ax2, grid)
         pdf.savefig(fig)
