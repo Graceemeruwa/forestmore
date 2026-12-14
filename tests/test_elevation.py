@@ -47,3 +47,15 @@ def test_inspect_tells_surface_from_terrain(tmp_path, trees, kind):
     assert info["covered_share_of_site"] == pytest.approx(1.0, abs=0.01)
     assert (tmp_path / "elevation" / "elevation_05m.tif").exists()
     assert (tmp_path / "elevation" / "elevation_preview.png").stat().st_size > 1000
+
+
+def test_canopy_finds_tree_tops_and_heights(tmp_path):
+    t, h, w = _site(tmp_path)
+    _dem(tmp_path / "DEM.tif", t, h, w, True)
+    info = E.canopy(tmp_path / "DEM.tif", tmp_path, log=lambda *a: None)
+    # crowns every 4 m (8 cells) over the green half: 20 x 15 inside the 100 x 60 m site's west part
+    import pandas as pd
+    tops = pd.read_csv(tmp_path / "elevation" / "tree_tops.csv")
+    assert info["trees"] == len(tops) and len(tops) > 100
+    assert np.median(tops["height_m"]) == pytest.approx(7, abs=1.0)
+    assert (tmp_path / "elevation" / "canopy_height_05m.tif").exists()

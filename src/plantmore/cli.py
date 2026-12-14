@@ -118,9 +118,11 @@ def main(argv=None):
             os.replace(tmp, args.src)
         print(json.dumps({"reprojected_to": crs}))
     elif args.cmd == "elevation":
-        from .elevation import inspect
+        from .elevation import canopy, inspect
 
-        inspect(args.dem, args.results, args.flight)
+        info = inspect(args.dem, args.results, args.flight)
+        if str(info.get("kind", "")).startswith("surface"):
+            canopy(args.dem, args.results)
     elif args.cmd == "chm":
         from .chm import build
 
