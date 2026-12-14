@@ -1,4 +1,4 @@
-0 scenes with cloud cover < 70% between 2026-12-13 and 2026-12-13
+0 scenes with cloud cover < 70% between 2026-12-13 and 2026-12-14
 0 clear scenes kept, 0 errors
 0 new dates, 157 total -> results/awba/s2_ndvi.csv
 {"dates": 157, "out": "results/awba/s2_ndvi.csv"}
