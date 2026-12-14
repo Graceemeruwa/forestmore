@@ -1,5 +1,5 @@
 # Web app (Streamlit Community Cloud installs these)
-streamlit>=1.40
+streamlit>=1.50,<1.69   # tested with 1.68; newer releases drop APIs the app uses
 streamlit-folium>=0.22
 folium>=0.17
 plotly>=5.20
