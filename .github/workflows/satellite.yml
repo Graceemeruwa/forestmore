@@ -14,6 +14,7 @@ on:
     paths:
       - "src/plantmore/s2.py"
       - "src/plantmore/chm.py"
+      - "sites/**"
       - ".github/workflows/satellite.yml"
 
 permissions:
@@ -51,7 +52,7 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f results/*/s2_ndvi.csv results/*/s2_log.txt results/*/*/s2_ndvi.tif results/*/*/s2_ndvi.json results/*/meta_chm.* results/*/meta_treetops.csv 2>/dev/null || true
+          git add -f results/*/s2_ndvi.csv results/*/s2_log.txt results/*/*/s2_ndvi.tif results/*/*/s2_ndvi.json results/*/satellite/*/s2_ndvi.* results/*/meta_chm.* results/*/meta_treetops.csv 2>/dev/null || true
           git commit -m "Update Sentinel-2 NDVI" || { echo "no change"; exit 0; }
           git pull --rebase
           git push

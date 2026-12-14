@@ -48,6 +48,8 @@ def main(argv=None):
     sm.add_argument("results", help="results folder of one site")
     sm.add_argument("--days", type=int, default=45)
     sm.add_argument("--redo", action="store_true")
+    sm.add_argument("--extra", nargs="*", default=None,
+                    help="extra months (YYYY-MM) without a flight; default: satellite_dates in sites/<name>/site.yaml")
 
     rp = sub.add_parser("reproject", help="convert a latitude/longitude orthomosaic to UTM in place")
     rp.add_argument("src")
@@ -97,7 +99,14 @@ def main(argv=None):
     elif args.cmd == "s2-maps":
         from .s2 import update_flight_maps
 
-        print(json.dumps({"maps": update_flight_maps(args.results, days=args.days, redo=args.redo)}))
+        extra = args.extra
+        if extra is None:
+            import yaml
+
+            cfg = Path("sites") / Path(args.results).name / "site.yaml"
+            extra = [str(m)[:7] for m in ((yaml.safe_load(cfg.read_text()) or {}).get("satellite_dates") or [])] \
+                if cfg.exists() else []
+        print(json.dumps({"maps": update_flight_maps(args.results, days=args.days, redo=args.redo, extra=extra)}))
     elif args.cmd == "reproject":
         import os
 

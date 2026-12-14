@@ -13,3 +13,5 @@ flights:                      # flights shown in the app (same season, for a fai
 elevation:                    # elevation model from the drone survey, in the same Drive folder
   file: DEM.tif
   date: 2026-12
+satellite_dates:              # satellite-only NDVI maps between the flights (same season)
+- 2024-12

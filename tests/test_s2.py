@@ -229,3 +229,7 @@ def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
         "transform": from_origin(0, 0, 10, 10), "crs": "EPSG:32631", "dates": [], "window": ["a", "b"]})
     assert s2.update_flight_maps(tmp_path, b, log=lambda *a: None) == ["2026-12"]
     assert calls == ["2026-12-15"]
+    # satellite-only month between flights goes under satellite/
+    assert s2.update_flight_maps(tmp_path, b, log=lambda *a: None, extra=["2024-12"]) == ["2024-12"]
+    assert (tmp_path / "satellite" / "2024-12" / "s2_ndvi.tif").exists()
+    assert calls[-1] == "2024-12-15"

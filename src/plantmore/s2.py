@@ -268,20 +268,25 @@ def write_composite(comp: dict, tif_path, json_path=None):
                                                "n_scenes": len(comp["dates"])}, indent=2))
 
 
-def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print, **kw) -> list[str]:
-    """Write <flight>/s2_ndvi.tif (+ .json) for every flight folder (YYYY-MM) that lacks one."""
+def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print,
+                       extra: list[str] | None = None, **kw) -> list[str]:
+    """Write <flight>/s2_ndvi.tif (+ .json) for every flight folder (YYYY-MM) that lacks one, and
+    satellite/<YYYY-MM>/s2_ndvi.tif for each extra month (satellite-only dates between flights)."""
     import geopandas as gpd
 
     rdir = Path(results_dir)
     boundary = boundary if boundary is not None else gpd.read_file(rdir / "site_boundary.geojson")
+    targets = [(p.name, p) for p in sorted(rdir.glob("*")) if (p / "summary.json").exists()]
+    targets += [(m, rdir / "satellite" / m) for m in sorted(set(extra or []))]
     done = []
-    for fdir in sorted(p for p in rdir.glob("*") if (p / "summary.json").exists()):
+    for month, fdir in targets:
         out = fdir / "s2_ndvi.tif"
         if out.exists() and not redo:
             continue
-        comp = ndvi_composite(boundary, f"{fdir.name}-15", days=days, log=log, **kw)
+        fdir.mkdir(parents=True, exist_ok=True)
+        comp = ndvi_composite(boundary, f"{month}-15", days=days, log=log, **kw)
         write_composite(comp, out, fdir / "s2_ndvi.json")
-        done.append(fdir.name)
+        done.append(month)
     return done
 
 
