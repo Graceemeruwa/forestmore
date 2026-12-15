@@ -103,7 +103,7 @@ def rgb_overlay(rgb: np.ndarray, grid) -> tuple[str, list]:
 # colour ramps as (position 0-1, (r, g, b)) stops
 NDVI_RAMP = [(0.0, (165, 0, 38)), (0.25, (244, 109, 67)), (0.5, (254, 224, 139)), (0.75, (102, 189, 99)),
              (1.0, (0, 104, 55))]
-CHANGE_RAMP = [(0.0, (202, 0, 32)), (0.5, (247, 247, 247)), (1.0, (0, 136, 55))]
+CHANGE_RAMP = [(0.0, (202, 0, 32)), (0.5, (254, 224, 139)), (1.0, (0, 136, 55))]   # red, pale yellow, green
 HEIGHT_RAMP = [(0.0, (255, 255, 204)), (0.25, (194, 230, 153)), (0.5, (120, 198, 121)), (0.75, (49, 163, 84)),
                (1.0, (0, 69, 41))]
 
@@ -132,3 +132,19 @@ def ramp_overlay(arr: np.ndarray, grid, ramp, vmin: float, vmax: float, alpha: i
 def ramp_css(ramp) -> str:
     """CSS linear-gradient for a legend bar."""
     return "linear-gradient(to right, " + ", ".join(f"rgb{c} {p * 100:.0f}%" for p, c in ramp) + ")"
+
+
+def fill_gaps(arr, inside, max_px: int = 2):
+    """For display: fill empty pixels inside the site (no clear satellite look) from the nearest pixel with a value,
+    up to `max_px` pixels away. Water and pixels outside stay empty. Figures are computed before this."""
+    import numpy as np
+    from scipy.ndimage import distance_transform_edt
+
+    a = np.array(arr, dtype="float32", copy=True)
+    gap = ~np.isfinite(a) & inside
+    if not gap.any() or not np.isfinite(a).any():
+        return a
+    dist, (iy, ix) = distance_transform_edt(~np.isfinite(a), return_indices=True)
+    fill = gap & (dist <= max_px)
+    a[fill] = a[iy[fill], ix[fill]]
+    return a

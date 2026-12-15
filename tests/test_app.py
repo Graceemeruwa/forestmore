@@ -93,15 +93,10 @@ def test_no_sliders_anywhere(at):
         assert not at.slider and not at.sidebar.slider, page
 
 
-def test_overview_change_view_runs(at):
+def test_overview_has_no_change_map(at):
     at.sidebar.radio[0].set_value("Overview").run()
-    at.session_state["view-Overview"] = "Change map"
-    at.run()
-    assert not at.exception
-    assert [m.label for m in at.metric][-4:] == ["Became vegetated", "Denser vegetation", "Lost vegetation",
-                                                 "Thinner vegetation"]
-    at.session_state["view-Overview"] = None
-    at.run()
+    seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
+    assert "Change map" not in seg.options     # all change maps are on the Change analysis page
 
 
 def test_add_site_form_validates(at):
@@ -175,15 +170,22 @@ def test_ndvi_maps_and_change(at):
     # every dry season from 2022 to 2026: two drone flight months and three satellite-only Decembers
     assert labels[:5] == ["NDVI Nov 2022", "NDVI Dec 2023", "NDVI Dec 2024", "NDVI Dec 2025", "NDVI Dec 2026"], labels
     seg = [w for w in at.get("button_group") if w.key == "ndvi-view-indices"][0]
-    seg.set_value("Change Nov 2022 to Dec 2026").run()
-    assert not at.exception, [e.value for e in at.exception]
-    assert "Greener" in [m.label for m in at.metric]
+    assert not any(o.startswith("Change") for o in seg.options)   # changes live on the Change analysis page
     assert list(at.dataframe[0].value["Dry season"]) == ["Nov 2022", "Dec 2023", "Dec 2024", "Dec 2025", "Dec 2026"]
 
 
 def test_change_page_three_rows(at):
     at.sidebar.radio[0].set_value("Change analysis").run()
     assert not at.exception, [e.value for e in at.exception]
+    seg = [w for w in at.get("button_group") if w.key == "change-view"][0]
+    assert seg.options[0] == "Vegetation Nov 2022 to Dec 2026 (drone)"
+    assert "NDVI Nov 2022 to Dec 2026" in seg.options and "Vegetation Nov 2022 to Dec 2024 (satellite)" in seg.options
+    assert not any("slider" in str(e.proto).lower() for e in at.get("iframe"))
+    seg.set_value("NDVI Nov 2022 to Dec 2026").run()
+    assert not at.exception and "Greener" in [m.label for m in at.metric]
+    seg.set_value("Vegetation Nov 2022 to Dec 2024 (satellite)").run()
+    assert not at.exception and "Became vegetated" in [m.label for m in at.metric]
+    seg.set_value("Vegetation Nov 2022 to Dec 2026 (drone)").run()
     labels = [m.label for m in at.metric]
     assert labels[:3] == ["Vegetated Nov 2022", "Vegetated Dec 2024", "Vegetated Dec 2026"]
     assert labels[3:7] == ["Became vegetated", "Denser vegetation", "Lost vegetation", "Thinner vegetation"]

@@ -266,9 +266,9 @@ def add_young(m, young: pd.DataFrame, show=True, limit=15000):
     fg.add_to(m)
 
 
-def show_map(m, key, height=520):
+def show_map(m, key, height=520, frame: bool = False):
     folium.LayerControl(collapsed=True, position="topright").add_to(m)
-    add_frame(m)       # border with latitude/longitude, north arrow (the scale bar is Leaflet's)
+    add_frame(m, coordinates=frame)   # north arrow on every map; border with latitude/longitude on NDVI maps
     st_folium(m, height=height, use_container_width=True, returned_objects=[], key=key)
 
 
@@ -560,6 +560,23 @@ def ndvi_overlay(key: tuple, _arr, _grid, change: bool = False):
         return render.ramp_overlay(_arr, _grid, render.CHANGE_RAMP, -0.3, 0.3)
     return render.ramp_overlay(_arr, _grid, render.NDVI_RAMP, 0.0, 0.9)
 
+WATER_RGBA = (52, 120, 200, 235)
+
+
+def _inside_native(g):
+    """0 inside the site boundary, NaN outside, on a native satellite grid."""
+    from rasterio.features import geometry_mask
+
+    out = geometry_mask(list(boundary_gdf.to_crs(g.crs).geometry), out_shape=g.shape, transform=g.transform)
+    return np.where(out, np.nan, 0.0)
+
+
+def add_sat_water(m, water, grid, name="Water (satellite)"):
+    """Open water in blue, so the places left out of NDVI do not show as gaps."""
+    if water is not None and water.any():
+        add_overlay(m, render.classes_overlay(water.astype("uint8"), grid, {1: WATER_RGBA}), name, opacity=0.9)
+
+
 def legend_bar(ramp, left: str, right: str, title: str):
     st.markdown(f'<div class="pm-legend"><div class="pm-legend-title">{title}</div>'
                 f'<div class="pm-legend-bar" style="background:{render.ramp_css(ramp)}"></div>'
@@ -754,8 +771,8 @@ def kpis(f=None):
     nd, nd_o = mean_ndvi(f), mean_ndvi(other)
     c[1].metric("Satellite NDVI", "-" if nd is None else f"{nd:.2f}",
                 f"{nd - nd_o:+.2f} since {short(other)}" if other < f and nd is not None and nd_o is not None else None,
-                help=f"Mean NDVI of the site's land from Sentinel-2 (10 m), median of the clear scenes within about "
-                     f"45 days of {label(f)}. 0 = bare ground, about 0.8 = dense green leaves.")
+                help=f"Average NDVI of the site's land, {short(f)}, from Sentinel-2 satellite images. "
+                     "0 = bare ground, about 0.8 = dense green leaves.")
     c[2].metric("Plantable area", f"{plant_ha:.1f} ha",
                 help=f"Open ground in the {label(dry)} flight, away from water and at least 1.5 m from any "
                      "detected tree or seedling.")
@@ -823,16 +840,13 @@ def compare_slider(fa, fb, height=560):
 
 def map_tabs():
     if flight_a != flight_b:
-        views = ["Slide to compare", label(flight_a), label(flight_b), "Change map"]
+        views = ["Slide to compare", label(flight_a), label(flight_b)]
     else:
         views = [label(flight_a)]
     view = st.segmented_control("Map view", views, default=views[0], key=f"view-{page}",
                                 label_visibility="collapsed") or views[0]
     if view == "Slide to compare":
         compare_slider(flight_a, flight_b)
-        return
-    if view == "Change map":
-        drone_change_block(f"ov-{page}")
         return
     f = flight_a if view == label(flight_a) else flight_b
     m = base_map(site)
@@ -974,6 +988,98 @@ def veg_ndvi_threshold(site_key: str, cache_key: str) -> float:
     return best
 
 
+def ndvi_change_view(a: str, b: str, key: str, height: int = 460):
+    """NDVI change between two dry seasons (satellite, 10 m): metrics, map and legend."""
+    na, nb = (get_ndvi(site_key, x, f"{site_key}-{boundary_name}") for x in (a, b))
+    if na is None or nb is None:
+        st.info("Satellite map not available for one of these dates.")
+        return
+    d = nb[0] - na[0]
+    codes = ndvi_change_codes(d)
+    shown = render.fill_gaps(d, ~(na[3] | nb[3]) & ~np.isnan(_inside_native(nb[1])))
+    px_ha = nb[1].res ** 2 / 10_000
+    c = st.columns(3)
+    c[0].metric("Greener", f"{(codes == 1).sum() * px_ha:.1f} ha", help=f"NDVI rose by {NDVI_STEP} or more.")
+    c[1].metric("Less green", f"{(codes == 2).sum() * px_ha:.1f} ha", help=f"NDVI fell by {NDVI_STEP} or more.")
+    c[2].metric("About the same", f"{(codes == 0).sum() * px_ha:.1f} ha")
+    m = base_map(site, height)
+    add_overlay(m, ndvi_overlay(("chg", a, b, site_key, boundary_name), shown, nb[1], True),
+                f"NDVI change, {short(a)} to {short(b)}", opacity=0.85)
+    add_sat_water(m, na[3] | nb[3], nb[1])
+    add_boundary(m, boundary_gdf)
+    show_map(m, key=f"ndvi-chg-{key}-{a}-{b}", height=height)
+    legend_bar(render.CHANGE_RAMP, "-0.3 (less green)", "+0.3 (greener)", "NDVI change")
+    st.caption("Sentinel-2, 10 m pixels, dry season each year; water removed.")
+
+
+def sat_veg_change_view(a: str, b: str, t: float, key: str, height: int = 460):
+    """Vegetated / not vegetated change between two dry seasons from satellite NDVI (threshold t)."""
+    na, nb = (get_ndvi(site_key, x, f"{site_key}-{boundary_name}") for x in (a, b))
+    if na is None or nb is None:
+        st.info("Satellite map not available for one of these dates.")
+        return
+    A, B, g = na[0], nb[0], nb[1]
+    va, vb = np.isfinite(A) & (A >= t), np.isfinite(B) & (B >= t)
+    ok = np.isfinite(A) & np.isfinite(B)
+    cls = np.full(A.shape, S.NODATA, "uint8")
+    cls[ok] = S.NO_VEG
+    cls[ok & ~va & vb] = S.BECAME_VEG
+    cls[ok & va & ~vb] = S.LOST_VEG
+    cls[ok & va & vb] = S.STABLE_VEG
+    px = g.res ** 2 / 10_000
+    cc = st.columns(2)
+    cc[0].metric("Became vegetated", f"{(cls == S.BECAME_VEG).sum() * px:.1f} ha")
+    cc[1].metric("Lost vegetation", f"{(cls == S.LOST_VEG).sum() * px:.1f} ha")
+    m = base_map(site, height)
+    add_overlay(m, render.classes_overlay(cls, g, {k: col for k, _, col in CHANGE_CLASSES}),
+                f"Vegetation change {short(a)} to {short(b)} (satellite)", opacity=0.85)
+    add_sat_water(m, na[3] | nb[3], g)
+    add_boundary(m, boundary_gdf)
+    show_map(m, key=f"satchg-{key}-{a}-{b}", height=height)
+    st.markdown("".join(f'<span class="pm-chip-dark" style="background:rgba{col[:3] + (0.9,)}">{name}</span>'
+                        for k, name, col in CHANGE_CLASSES if k in (S.BECAME_VEG, S.LOST_VEG)), unsafe_allow_html=True)
+    st.caption(f"Sentinel-2, 10 m pixels: vegetated where NDVI is {t:.2f} or more.")
+
+
+def ndvi_pairs(months):
+    pairs = [(months[i], months[i + 1]) for i in range(len(months) - 1)]
+    return ([(months[0], months[-1])] if len(months) > 2 else []) + pairs
+
+
+def vegetated_chart(df: pd.DataFrame, height: int = 280):
+    colours = {"Drone": "#2e8b57", "Satellite": "#7fb3d5"}
+    fig = go.Figure()
+    for src in df["Source"].unique():
+        d = df[df["Source"] == src]
+        fig.add_bar(x=d["Year"], y=d["Vegetated (ha)"], name=src, marker_color=colours.get(src, "#888"),
+                    text=[f"{v:.1f}" for v in d["Vegetated (ha)"]], textposition="outside")
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=40, b=10), title="Vegetated area by dry season",
+                      yaxis_title="ha", xaxis=dict(categoryorder="array", categoryarray=list(df["Year"])),
+                      legend=dict(orientation="h", y=1.12, x=1, xanchor="right"))
+    st.plotly_chart(fig, use_container_width=True)
+
+
+CHANGE_COL = "Change in vegetated area since previous row (ha)"
+
+
+def change_table(rows) -> pd.DataFrame:
+    df = pd.DataFrame(rows)
+    df[CHANGE_COL] = df["Vegetated (ha)"].diff().round(1)
+    return df
+
+
+def change_metrics(df: pd.DataFrame, help_for):
+    c = st.columns(len(df))
+    for col, (_, r) in zip(c, df.iterrows()):
+        ch = r[CHANGE_COL]
+        col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha", None if pd.isna(ch) else f"{ch:+.1f} ha",
+                   help=help_for(r))
+
+
+def show_change_table(df: pd.DataFrame):
+    st.dataframe(df.astype({CHANGE_COL: object}).fillna("-"), hide_index=True, use_container_width=True)
+
+
 def page_change():
     st.subheader("Change analysis")
     months = ndvi_months()
@@ -994,46 +1100,33 @@ def page_change():
         rows.append({"Year": short(mo), "Source": src, "Vegetated (ha)": round(veg, 1),
                      "Vegetated (% of land)": round(100 * veg / land_ha, 1) if land_ha else None,
                      "Water (ha, satellite)": sat_water_ha(mo)})
-    df = pd.DataFrame(rows)
-    df["Change in vegetated area since previous row (ha)"] = df["Vegetated (ha)"].diff().round(1)
-    c = st.columns(len(rows))
-    for col, r in zip(c, rows):
-        col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha",
-                   None if pd.isna(df.loc[df['Year'] == r['Year'], 'Change in vegetated area since previous row (ha)']).all()
-                   else f"{df.loc[df['Year'] == r['Year'], 'Change in vegetated area since previous row (ha)'].iloc[0]:+.1f} ha",
-                   help=f"{r['Source']}: " + ("green share of at least 50% over about 5 m (drone image)" if r["Source"] ==
-                                              "Drone" else f"NDVI of {t:.2f} or more (Sentinel-2, 10 m), the level "
-                                              "that matches the drone's vegetated area at the drone flights"))
-    st.dataframe(df.astype({"Change in vegetated area since previous row (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
-    st.markdown(f"**Vegetation change, {short(lo)} to {short(hi)} (drone)**")
-    drone_change_block("change")
+    df = change_table(rows)
+    change_metrics(df, lambda r: ("Drone image: at least half of the ground green, averaged over about 5 m."
+                                  if r["Source"] == "Drone" else
+                                  f"Satellite: NDVI of {t:.2f} or more, the level that matches the drone's "
+                                  "vegetated area on the flight dates."))
+    # every change map in one place
+    views = {}
+    if lo != hi:
+        views[f"Vegetation {short(lo)} to {short(hi)} (drone)"] = ("drone", lo, hi)
     if mid:
-        st.markdown(f"**Through {short(mid)} (satellite)**")
-        views = [f"{short(lo)} to {short(mid)}", f"{short(mid)} to {short(hi)}"]
-        view = st.segmented_control("Satellite change", views, default=views[0], key="sat-change",
-                                    label_visibility="collapsed") or views[0]
-        a, b = (lo, mid) if view == views[0] else (mid, hi)
-        na, nb = (ndvi_on_grid(site_key, x, f"{site_key}-{boundary_name}") for x in (a, b))
-        if na is not None and nb is not None:
-            va, vb = np.isfinite(na) & (na >= t), np.isfinite(nb) & (nb >= t)
-            okm = land & np.isfinite(na) & np.isfinite(nb)
-            cls = np.full(site.grid.shape, S.NODATA, "uint8")
-            cls[okm] = S.NO_VEG
-            cls[okm & ~va & vb] = S.BECAME_VEG
-            cls[okm & va & ~vb] = S.LOST_VEG
-            cls[okm & va & vb] = S.STABLE_VEG
-            cc = st.columns(2)
-            cc[0].metric("Became vegetated", f"{(cls == S.BECAME_VEG).sum() * site.grid.cell_ha:.1f} ha")
-            cc[1].metric("Lost vegetation", f"{(cls == S.LOST_VEG).sum() * site.grid.cell_ha:.1f} ha")
-            m = base_map(site, 440)
-            add_overlay(m, drone_change_overlay((site_key, boundary_name, "sat", a, b), site, cls),
-                        f"Vegetation change {short(a)} to {short(b)} (satellite)", opacity=0.85)
-            add_boundary(m, boundary_gdf)
-            show_map(m, key=f"satchg-{a}-{b}", height=440)
-            st.caption(f"Sentinel-2, 10 m pixels: vegetated where NDVI is {t:.2f} or more.")
-    if flight_a != flight_b:
-        st.markdown("**Drone images**")
-        compare_slider(flight_a, flight_b, height=480)
+        views[f"Vegetation {short(lo)} to {short(mid)} (satellite)"] = ("sat", lo, mid)
+        views[f"Vegetation {short(mid)} to {short(hi)} (satellite)"] = ("sat", mid, hi)
+    for a, b in ndvi_pairs(months):
+        views[f"NDVI {short(a)} to {short(b)}"] = ("ndvi", a, b)
+    if views:
+        names = list(views)
+        view = st.segmented_control("Change map", names, default=names[0], key="change-view",
+                                    label_visibility="collapsed") or names[0]
+        kind, a, b = views[view]
+        if kind == "drone":
+            drone_change_block("change")
+        elif kind == "sat":
+            sat_veg_change_view(a, b, t, "change")
+        else:
+            ndvi_change_view(a, b, "change")
+    vegetated_chart(df)
+    show_change_table(df)
 
 
 def page_zones():
@@ -1136,7 +1229,7 @@ def page_indices():
                 unsafe_allow_html=True)
     dry_season_chart(months)
     st.markdown("**NDVI maps**")
-    ndvi_explorer("indices", change_first=False)
+    ndvi_explorer("indices")
     rows = []
     for mo in months:
         n = get_ndvi(site_key, mo, f"{site_key}-{boundary_name}")
@@ -1161,9 +1254,9 @@ def ndvi_change_codes(d: np.ndarray) -> np.ndarray:
     return out
 
 
-def ndvi_explorer(key: str, change_first: bool = True):
-    """Satellite NDVI maps for every month from the compared flight to the selected one (drone flights
-    and satellite-only months between them), and the change between them."""
+def ndvi_explorer(key: str):
+    """Satellite NDVI map for every dry season (drone flight months and satellite-only years). Changes between
+    them are on the Change analysis page."""
     months = ndvi_months()
     if not months:
         st.info("The satellite NDVI maps have not been made yet. They are made automatically with the weekly "
@@ -1174,50 +1267,27 @@ def ndvi_explorer(key: str, change_first: bool = True):
     prev = None
     for col, m in zip(cols, months):
         v = mean_ndvi(m)
-        info = maps[m][2]
-        src = "drone flight month" if m in flights else "satellite only"
         col.metric(f"NDVI {short(m)}", "-" if v is None else f"{v:.2f}",
                    None if prev is None or v is None else f"{v - prev:+.2f} since {short(months[months.index(m) - 1])}",
-                   help=f"Mean NDVI of the site's land ({src}), Sentinel-2, "
-                        f"{info.get('window', ['?', '?'])[0]} to {info.get('window', ['?', '?'])[1]}.")
+                   help=f"Average NDVI of the site's land, {short(m)} dry season. "
+                        "0 = bare ground, about 0.8 = dense green leaves.")
         prev = v
-    pairs = [(months[i], months[i + 1]) for i in range(len(months) - 1)]
-    if len(months) > 2:
-        pairs = [(months[0], months[-1])] + pairs
-    change_views = [f"Change {short(a)} to {short(b)}" for a, b in pairs]
-    map_views = [f"NDVI {short(m)}" for m in months]
-    views = (change_views + map_views) if change_first else (map_views + change_views)
-    view = st.segmented_control("NDVI view", views, default=views[0], key=f"ndvi-view-{key}",
-                                label_visibility="collapsed") or views[0]
+    views = [f"NDVI {short(m)}" for m in months]
+    view = st.segmented_control("NDVI view", views, default=views[-1], key=f"ndvi-view-{key}",
+                                label_visibility="collapsed") or views[-1]
+    mo = months[views.index(view)]
     m = base_map(site)
-    if view in change_views:
-        a, b = pairs[change_views.index(view)]
-        d = maps[b][0] - maps[a][0]
-        codes = ndvi_change_codes(d)
-        px_ha = maps[b][1].res ** 2 / 10_000
-        c = st.columns(3)
-        c[0].metric("Greener", f"{(codes == 1).sum() * px_ha:.1f} ha", help=f"NDVI rose by {NDVI_STEP} or more.")
-        c[1].metric("Less green", f"{(codes == 2).sum() * px_ha:.1f} ha", help=f"NDVI fell by {NDVI_STEP} or more.")
-        c[2].metric("About the same", f"{(codes == 0).sum() * px_ha:.1f} ha")
-        add_overlay(m, ndvi_overlay(("chg", a, b, site_key, boundary_name), d, maps[b][1], True),
-                    f"NDVI change, {short(a)} to {short(b)}", opacity=0.85)
-    else:
-        mo = months[map_views.index(view)]
-        add_overlay(m, ndvi_overlay(("ndvi", mo, site_key, boundary_name), maps[mo][0], maps[mo][1]),
-                    f"Satellite NDVI {short(mo)}", opacity=0.85)
-        if maps[mo][2].get("n_scenes", 0) < 3:
-            st.warning(f"Only {maps[mo][2].get('n_scenes', 0)} clear satellite scene(s) near {short(mo)} "
-                       "(rainy-season cloud), so this map is less reliable than the others.")
+    shown = render.fill_gaps(maps[mo][0], ~maps[mo][3] & ~np.isnan(_inside_native(maps[mo][1])))
+    add_overlay(m, ndvi_overlay(("ndvi", mo, site_key, boundary_name), shown, maps[mo][1]),
+                f"Satellite NDVI {short(mo)}", opacity=0.85)
+    add_sat_water(m, maps[mo][3], maps[mo][1])
     add_boundary(m, boundary_gdf)
-    show_map(m, key=f"ndvi-map-{key}-{view}", height=460)
-    if view in change_views:
-        legend_bar(render.CHANGE_RAMP, "-0.3 (less green)", "+0.3 (greener)", "NDVI change")
-    else:
-        legend_bar(render.NDVI_RAMP, "0 (bare / dry)", "0.9 (dense green leaf)", "NDVI")
-    sat_only = [short(x) for x in months if x not in flights]
-    st.caption("Sentinel-2, 10 m pixels (each square is 10 x 10 m: patches, not single trees); water removed. All "
-               "maps are from the dry season, so the rains do not affect the comparison."
-               + (f" {', '.join(sat_only)}: satellite only, no drone flight." if sat_only else ""))
+    show_map(m, key=f"ndvi-map-{key}-{view}", height=460, frame=True)
+    legend_bar(render.NDVI_RAMP, "0 (bare / dry)", "0.9 (dense green leaf)", "NDVI")
+    st.markdown(f'<span class="pm-chip-dark" style="background:rgba{WATER_RGBA[:3] + (0.9,)}">Water</span>',
+                unsafe_allow_html=True)
+    st.caption("Sentinel-2, 10 m pixels (each square is 10 x 10 m: patches, not single trees); water removed. "
+               "All maps are from the dry season.")
 
 
 def plants_table(flight) -> pd.DataFrame:
@@ -1358,8 +1428,18 @@ def build_bulletin() -> bytes:
     rgb = S.read_on_grid(RESULTS / site_key / flight_a / "rgb_display.tif", site.grid, bands=[1, 2, 3])
     rgb[:, ~site.inside] = np.nan
     big, young = plants_for(flight_a)
+    before = None
+    if flight_b != flight_a:
+        rgb_b = S.read_on_grid(RESULTS / site_key / flight_b / "rgb_display.tif", site.grid, bands=[1, 2, 3])
+        rgb_b[:, ~site.inside] = np.nan
+        big_b, young_b = plants_for(flight_b)
+        before = {"rgb": rgb_b, "big": None if big_b is None else big_b[["x", "y"]].to_numpy(float),
+                  "young": None if young_b is None else young_b[["x", "y"]].to_numpy(float)}
     ndvi = {"a": ndvi_on_grid(site_key, flight_a, f"{site_key}-{boundary_name}"),
-            "b": ndvi_on_grid(site_key, flight_b, f"{site_key}-{boundary_name}")}
+            "b": ndvi_on_grid(site_key, flight_b, f"{site_key}-{boundary_name}"),
+            "water_a": sat_water_on_grid(site_key, flight_a, f"{site_key}-{boundary_name}"),
+            "water_b": sat_water_on_grid(site_key, flight_b, f"{site_key}-{boundary_name}"),
+            "inside": site.inside}
     lo, hi = sorted([flight_b, flight_a])
     ch = np.full(site.grid.shape, 255, "uint8")
     if lo != hi:
@@ -1374,8 +1454,8 @@ def build_bulletin() -> bytes:
             "notes": [f"Tree and seedling counts from {label(dry_flight)}; uncalibrated until checked in field plots.",
                       f"Plantable ground: under {OPEN_MAX_PCT}% green, {WATER_BUFFER_M} m from water, 1.5 m from "
                       "detected plants; roads and paths not removed.",
-                      "Vegetation and change: Sentinel-2 NDVI, median of clear scenes within about 45 days of each "
-                      "flight, 10 m pixels.",
+                      "Vegetation (NDVI): Sentinel-2 satellite, dry season, 10 m pixels. Change map: drone images, "
+                      "green share averaged over about 5 m.",
                       f"Zones are temporary {BLOCK_M} m blocks until the department's zones are added."],
             "refs": ["Weinstein et al. 2020, Methods Ecol. Evol. 11:1743 (DeepForest)",
                      "Tucker 1979, Remote Sens. Environ. 8:127 (NDVI)",
@@ -1383,8 +1463,8 @@ def build_bulletin() -> bytes:
     pdf = E.bulletin_pdf(info, rgb, site.grid,
                          None if big is None else big[["x", "y"]].to_numpy(float),
                          None if young is None else young[["x", "y"]].to_numpy(float),
-                         ch, plantable_now(), bulletin_zones(), ndvi)
-    del rgb
+                         ch, plantable_now(), bulletin_zones(), ndvi, before=before)
+    del rgb, before
     release_memory()
     return pdf
 
@@ -1660,7 +1740,7 @@ def page_sat_overview():
     c[3].metric(f"Water {short(last)}", "-" if gl[2] is None else f"{gl[2]:.1f} ha",
                 help="Open water from the satellite (MNDWI).")
     dry_season_chart(months, title="Dry-season NDVI by year (satellite)")
-    ndvi_explorer("sat-overview", change_first=False)
+    ndvi_explorer("sat-overview")
 
 
 def page_sat_change():
@@ -1676,40 +1756,23 @@ def page_sat_change():
         v, land, w = sat_vegetated(mo)
         rows.append({"Year": short(mo), "Source": "Satellite", "Vegetated (ha)": round(v, 1),
                      "Vegetated (% of land)": round(100 * v / land, 1) if land else None, "Water (ha, satellite)": w})
-    df = pd.DataFrame(rows)
-    df["Change in vegetated area since previous row (ha)"] = df["Vegetated (ha)"].diff().round(1)
-    c = st.columns(len(rows))
-    for col, r, ch in zip(c, rows, df["Change in vegetated area since previous row (ha)"]):
-        col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha", None if pd.isna(ch) else f"{ch:+.1f} ha",
-                   help=f"Sentinel-2 10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
-    st.dataframe(df.astype({"Change in vegetated area since previous row (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
-    pairs = [(picks[0], picks[-1])] + ([(picks[i], picks[i + 1]) for i in range(len(picks) - 1)] if len(picks) > 2 else [])
-    views = [f"{short(a)} to {short(b)}" for a, b in pairs]
-    view = st.segmented_control("Change period", views, default=views[0], key="sat-only-change",
-                                label_visibility="collapsed") or views[0]
-    a, b = pairs[views.index(view)]
-    na, nb = (get_ndvi(site_key, x, f"{site_key}-{boundary_name}") for x in (a, b))
-    A, B, g = na[0], nb[0], nb[1]
-    va, vb = np.isfinite(A) & (A >= DEFAULT_VEG_NDVI), np.isfinite(B) & (B >= DEFAULT_VEG_NDVI)
-    ok = np.isfinite(A) & np.isfinite(B)
-    cls = np.full(A.shape, S.NODATA, "uint8")
-    cls[ok] = S.NO_VEG
-    cls[ok & ~va & vb] = S.BECAME_VEG
-    cls[ok & va & ~vb] = S.LOST_VEG
-    cls[ok & va & vb] = S.STABLE_VEG
-    px = g.res ** 2 / 10_000
-    cc = st.columns(2)
-    cc[0].metric("Became vegetated", f"{(cls == S.BECAME_VEG).sum() * px:.1f} ha")
-    cc[1].metric("Lost vegetation", f"{(cls == S.LOST_VEG).sum() * px:.1f} ha")
-    m = base_map(None, 460)
-    add_overlay(m, render.classes_overlay(cls, g, {k: col for k, _, col in CHANGE_CLASSES}),
-                f"Vegetation change {short(a)} to {short(b)} (satellite)", opacity=0.85)
-    add_boundary(m, boundary_gdf)
-    show_map(m, key=f"sat-only-chg-{a}-{b}", height=460)
-    st.markdown("".join(f'<span class="pm-chip-dark" style="background:rgba{col[:3] + (0.9,)}">{name}</span>'
-                        for k, name, col in CHANGE_CLASSES if k in (S.BECAME_VEG, S.LOST_VEG)), unsafe_allow_html=True)
-    st.caption(f"Sentinel-2, 10 m pixels, dry season each year: vegetated where NDVI is {DEFAULT_VEG_NDVI} or more "
-               "(the level that matches drone-mapped vegetation at Awba Dam). Water removed.")
+    df = change_table(rows)
+    change_metrics(df, lambda r: f"Sentinel-2 10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
+    views = {}
+    for a, b in ndvi_pairs(picks):
+        views[f"Vegetation {short(a)} to {short(b)}"] = ("sat", a, b)
+    for a, b in ndvi_pairs(months):
+        views[f"NDVI {short(a)} to {short(b)}"] = ("ndvi", a, b)
+    names = list(views)
+    view = st.segmented_control("Change map", names, default=names[0], key="sat-only-change",
+                                label_visibility="collapsed") or names[0]
+    kind, a, b = views[view]
+    if kind == "sat":
+        sat_veg_change_view(a, b, DEFAULT_VEG_NDVI, "sat-only")
+    else:
+        ndvi_change_view(a, b, "sat-only")
+    vegetated_chart(df)
+    show_change_table(df)
 
 
 def page_sat_about():
@@ -1739,6 +1802,4 @@ else:
         "Management zones": page_zones, "Planting planner": page_planner, "Vegetation indices": page_indices,
         "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
     }[page]()
-st.markdown('<div class="pm-foot">GeoForest · drone and satellite imagery analysed with open methods (see About and methods for '
-            'references) · counts are estimates until checked against field plots.</div>', unsafe_allow_html=True)
 release_memory()

@@ -122,8 +122,9 @@ def _rgb_image(rgb):
 
 
 def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_young, change: np.ndarray,
-                 plantable: np.ndarray, zones_table, ndvi: dict | None = None) -> bytes:
-    """Two-page A4 PDF.
+                 plantable: np.ndarray, zones_table, ndvi: dict | None = None, before: dict | None = None) -> bytes:
+    """Two-page A4 PDF. Page 1: the compared flight (`before`: rgb, big, young) and the main flight side by side,
+    then the change map. Page 2: satellite NDVI maps, zones and notes.
 
     info: site, flight_a, flight_b, dry_flight, kpis (list of (label, value)), notes (list of str), refs (list of str)
     rgb: (3, h, w) float on the site grid; change: uint8 codes; plantable: bool; ndvi: {"a": arr, "b": arr} or None.
@@ -155,28 +156,39 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
             fig.text(x + 0.012, 0.875, lab, fontsize=7.5, color="#456")
             fig.text(x + 0.012, 0.847, val, fontsize=14, fontweight="bold")
 
-        ax1 = fig.add_axes([0.08, 0.475, 0.86, 0.335])
-        ax1.imshow(_rgb_image(rgb), extent=ext, interpolation="bilinear")
-        pa = np.ma.masked_where(~plantable, plantable.astype(float))
-        ax1.imshow(pa, extent=ext, cmap=ListedColormap(["#ffc400"]), alpha=0.45, interpolation="nearest")
-        if plants_xy_big is not None and len(plants_xy_big):
-            ax1.scatter(plants_xy_big[:, 0], plants_xy_big[:, 1], s=4, c="#ffe600", edgecolors="black", linewidths=0.2)
-        if plants_xy_young is not None and len(plants_xy_young):
-            ax1.scatter(plants_xy_young[:, 0], plants_xy_young[:, 1], s=1.2, c="#ff4fd8", linewidths=0)
-        ax1.set_title(f"Drone image {info['flight_a']}: trees (yellow), young plants (pink), plantable ground (orange)",
-                      fontsize=8.5, loc="left")
-        frame_axes(ax1, grid)
+        def drone_panel(ax, img, big, young, title, plantable_mask=None):
+            ax.imshow(_rgb_image(img), extent=ext, interpolation="bilinear")
+            if plantable_mask is not None:
+                pa = np.ma.masked_where(~plantable_mask, plantable_mask.astype(float))
+                ax.imshow(pa, extent=ext, cmap=ListedColormap(["#ffc400"]), alpha=0.45, interpolation="nearest")
+            if big is not None and len(big):
+                ax.scatter(big[:, 0], big[:, 1], s=2.5, c="#ffe600", edgecolors="black", linewidths=0.15)
+            if young is not None and len(young):
+                ax.scatter(young[:, 0], young[:, 1], s=0.8, c="#ff4fd8", linewidths=0)
+            ax.set_title(title, fontsize=8.5, loc="left")
+            frame_axes(ax, grid, coordinates=False)
 
-        ax2 = fig.add_axes([0.08, 0.07, 0.86, 0.335])
+        if before is not None:
+            axb = fig.add_axes([0.06, 0.50, 0.42, 0.30])
+            drone_panel(axb, before["rgb"], before.get("big"), before.get("young"), f"Drone image {info['flight_b']}")
+            ax1 = fig.add_axes([0.52, 0.50, 0.42, 0.30])
+            drone_panel(ax1, rgb, plants_xy_big, plants_xy_young, f"Drone image {info['flight_a']}", plantable)
+        else:
+            ax1 = fig.add_axes([0.06, 0.50, 0.88, 0.30])
+            drone_panel(ax1, rgb, plants_xy_big, plants_xy_young, f"Drone image {info['flight_a']}", plantable)
+        fig.text(0.06, 0.455, "Trees (yellow) and young plants (pink) detected in each flight; plantable ground "
+                              f"(orange) in {info['flight_a']}.", fontsize=7.5, color="#333")
+
+        ax2 = fig.add_axes([0.06, 0.07, 0.62, 0.35])
         ax2.imshow(_rgb_image(rgb).mean(axis=2), extent=ext, cmap="gray", vmin=0, vmax=255, alpha=0.55)
         ch = np.ma.masked_where(~np.isin(change, [1, 2]), change)
         ax2.imshow(ch, extent=ext, cmap=ListedColormap(["#28aa3c", "#dc3228"]), vmin=1, vmax=2, interpolation="nearest")
         gain, loss = info.get("change_legend", ("Became green", "Lost green cover"))
         ax2.legend(handles=[Patch(color="#28aa3c", label=gain), Patch(color="#dc3228", label=loss)],
-                   loc="lower right", fontsize=7, framealpha=0.9)
+                   loc="upper left", bbox_to_anchor=(1.03, 1.0), fontsize=7.5, frameon=False)
         ax2.set_title(info.get("change_title", f"Change in green cover, {info['flight_b']} to {info['flight_a']}"),
                       fontsize=8.5, loc="left")
-        frame_axes(ax2, grid)
+        frame_axes(ax2, grid, coordinates=False)
         pdf.savefig(fig)
         plt.close(fig)
 
@@ -184,20 +196,31 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
         fig = plt.figure(figsize=(8.27, 11.69))
         fig.text(0.06, 0.955, "Zones, satellite NDVI and notes", fontsize=14, fontweight="bold", color=GREEN)
         y = 0.93
-        if ndvi and any(v is not None for v in ndvi.values()):
+        if ndvi and any(ndvi.get(k) is not None for k in ("a", "b")):
             axs = [fig.add_axes([0.06, 0.66, 0.42, 0.25]), fig.add_axes([0.52, 0.66, 0.42, 0.25])]
             for ax, key, lab in zip(axs, ("b", "a"), (info["flight_b"], info["flight_a"])):
                 arr = ndvi.get(key)
                 if arr is not None:
+                    wat = ndvi.get(f"water_{key}")
+                    inside = ndvi.get("inside")
+                    if inside is not None:
+                        from .render import fill_gaps
+
+                        arr = fill_gaps(arr, inside & (~wat if wat is not None else True), max_px=20)
                     im = ax.imshow(arr, extent=ext, cmap="RdYlGn", vmin=0, vmax=0.9, interpolation="nearest")
+                    if wat is not None and wat.any():
+                        ax.imshow(np.ma.masked_where(~wat, wat.astype(float)), extent=ext,
+                                  cmap=ListedColormap(["#3478c8"]), interpolation="nearest")
                     mean = float(np.nanmean(arr)) if np.isfinite(arr).any() else float("nan")
                     ax.set_title(f"Sentinel-2 NDVI {lab} (mean {mean:.2f})", fontsize=8.5, loc="left")
                 else:
                     ax.text(0.5, 0.5, "not available", ha="center", transform=ax.transAxes)
                 frame_axes(ax, grid, fontsize=5.5)
-            cax = fig.add_axes([0.06, 0.628, 0.88, 0.008])
+            cax = fig.add_axes([0.06, 0.595, 0.88, 0.008])
             fig.colorbar(im, cax=cax, orientation="horizontal").ax.tick_params(labelsize=7)
-            y = 0.585
+            fig.legend(handles=[Patch(color="#3478c8", label="Water")], loc="upper right",
+                       bbox_to_anchor=(0.94, 0.625), fontsize=7, frameon=False)
+            y = 0.555
         cols = list(zones_table.columns)
         rows = zones_table.head(MAX_ZONE_ROWS).values.tolist()
         tab_ax = fig.add_axes([0.06, y - 0.36, 0.88, 0.34])

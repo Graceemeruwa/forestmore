@@ -45,13 +45,13 @@ def ticks(lo: float, hi: float, max_ticks: int = 5) -> list[float]:
 FRAME_CSS = """
 <style>
 .gf-frame{position:absolute;inset:0;pointer-events:none;z-index:650;box-sizing:border-box;
-  border:18px solid rgba(255,255,255,.92);box-shadow:inset 0 0 0 1px #333;}
-.gf-frame span{position:absolute;font:10px/1 Inter,Arial,sans-serif;color:#222;white-space:nowrap;}
-.gf-frame .t{top:-14px;transform:translateX(-50%)} .gf-frame .b{bottom:-14px;transform:translateX(-50%)}
-.gf-frame .l{left:-16px;transform:translate(-50%,-50%) rotate(-90deg)}
-.gf-frame .r{right:-16px;transform:translate(50%,-50%) rotate(90deg)}
-.leaflet-container .leaflet-top{top:18px}.leaflet-container .leaflet-bottom{bottom:18px}
-.leaflet-container .leaflet-left{left:18px}.leaflet-container .leaflet-right{right:18px}
+  border:24px solid #fff;box-shadow:inset 0 0 0 1.5px #111;}
+.gf-frame span{position:absolute;font:600 12px/1 Inter,Arial,sans-serif;color:#000;white-space:nowrap;}
+.gf-frame .t{top:-18px;transform:translateX(-50%)} .gf-frame .b{bottom:-18px;transform:translateX(-50%)}
+.gf-frame .l{left:-12px;transform:translate(-50%,-50%) rotate(-90deg)}
+.gf-frame .r{right:-12px;transform:translate(50%,-50%) rotate(90deg)}
+.gf-framed .leaflet-top{top:24px}.gf-framed .leaflet-bottom{bottom:24px}
+.gf-framed .leaflet-left{left:24px}.gf-framed .leaflet-right{right:24px}
 .gf-north{background:rgba(255,255,255,.9);border-radius:6px;padding:3px 5px 2px;box-shadow:0 1px 4px rgba(0,0,0,.3);
   font:bold 11px Arial,sans-serif;text-align:center;line-height:1;color:#111}
 .leaflet-control-scale-line{background:rgba(255,255,255,.85)}
@@ -65,9 +65,11 @@ FRAME_JS = """
   function step(span){ for (var i=0;i<STEPS.length;i++){ if (span/STEPS[i] <= 5) return STEPS[i]; } return STEPS[STEPS.length-1]; }
   function dm(v,p,n){ var a=Math.abs(v), d=Math.floor(a), m=(a-d)*60; if (m>=59.995){d+=1;m=0;}
     return d+'\\u00b0'+(m<10?'0':'')+m.toFixed(2)+"'"+(v>=0?p:n); }
-  var frame = L.DomUtil.create('div','gf-frame', map.getContainer());
-  var lines = L.layerGroup().addTo(map);
+  var COORDS = %(coords)s;
+  var frame = null, lines = L.layerGroup().addTo(map);
+  if (COORDS){ frame = L.DomUtil.create('div','gf-frame', map.getContainer()); L.DomUtil.addClass(map.getContainer(),'gf-framed'); }
   function draw(){
+    if (!COORDS) return;
     lines.clearLayers(); frame.innerHTML='';
     var b = map.getBounds(), size = map.getSize();
     var sx = step(b.getEast()-b.getWest()), sy = step(b.getNorth()-b.getSouth());
@@ -75,13 +77,13 @@ FRAME_JS = """
       var px = map.latLngToContainerPoint([b.getCenter().lat, x]).x;
       if (px < 30 || px > size.x-30) continue;
       L.polyline([[b.getSouth(),x],[b.getNorth(),x]],{color:'#fff',weight:0.7,opacity:0.55,dashArray:'4 4',interactive:false}).addTo(lines);
-      ['t','b'].forEach(function(c){ var s=L.DomUtil.create('span',c,frame); s.style.left=(px-18)+'px'; s.textContent=dm(x,'E','W'); });
+      ['t','b'].forEach(function(c){ var s=L.DomUtil.create('span',c,frame); s.style.left=(px-24)+'px'; s.textContent=dm(x,'E','W'); });
     }
     for (var y=Math.ceil(b.getSouth()/sy)*sy; y<=b.getNorth(); y+=sy){
       var py = map.latLngToContainerPoint([y, b.getCenter().lng]).y;
       if (py < 30 || py > size.y-30) continue;
       L.polyline([[y,b.getWest()],[y,b.getEast()]],{color:'#fff',weight:0.7,opacity:0.55,dashArray:'4 4',interactive:false}).addTo(lines);
-      ['l','r'].forEach(function(c){ var s=L.DomUtil.create('span',c,frame); s.style.top=(py-18)+'px'; s.textContent=dm(y,'N','S'); });
+      ['l','r'].forEach(function(c){ var s=L.DomUtil.create('span',c,frame); s.style.top=(py-24)+'px'; s.textContent=dm(y,'N','S'); });
     }
   }
   map.on('moveend zoomend resize', draw);
@@ -96,9 +98,9 @@ FRAME_JS = """
 """
 
 
-def add_frame(m):
-    """Border with latitude/longitude labels, graticule lines and a north arrow on a folium map.
-    The map should have control_scale=True for the scale bar."""
+def add_frame(m, coordinates: bool = True):
+    """North arrow on a folium map and, with coordinates=True, a border with latitude/longitude labels and
+    graticule lines. The map should have control_scale=True for the scale bar."""
     import json
 
     from branca.element import Element, MacroElement
@@ -108,7 +110,8 @@ def add_frame(m):
 
     class _Frame(MacroElement):
         _template = Template("{% macro script(this, kwargs) %}" + FRAME_JS.replace("%(map)s", "{{ this._parent.get_name() }}")
-                             .replace("%(steps)s", json.dumps(STEPS_DEG)) + "{% endmacro %}")
+                             .replace("%(steps)s", json.dumps(STEPS_DEG))
+                             .replace("%(coords)s", "true" if coordinates else "false") + "{% endmacro %}")
 
     f = _Frame()
     f._name = "GeoForestFrame"
@@ -126,53 +129,70 @@ def nice_length(width_m: float) -> int:
     return 10000
 
 
-def frame_axes(ax, grid, fontsize: float = 6.5):
-    """Latitude/longitude ticks on the frame, a scale bar and a north arrow, for a map drawn in the grid's
-    projected coordinates (metres)."""
+def frame_axes(ax, grid, fontsize: float = 6.5, coordinates: bool = True, pad: float = 0.05):
+    """A scale bar and a north arrow below the map (outside it, so nothing covers the data) and, with
+    coordinates=True, latitude/longitude ticks on the frame. The map is drawn in the grid's projected
+    coordinates (metres); the view is padded by `pad` of its size so the frame never cuts the site."""
     from pyproj import Transformer
 
     left, bottom, right, top = grid.bounds
-    inv = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
-    fwd = Transformer.from_crs("EPSG:4326", grid.crs, always_xy=True)
-    lons, lats = inv.transform([left, right, left, right], [bottom, bottom, top, top])
-    lon_lo, lon_hi, lat_lo, lat_hi = min(lons), max(lons), min(lats), max(lats)
-    lat_mid = (lat_lo + lat_hi) / 2
-    lon_mid = (lon_lo + lon_hi) / 2
-    xt = [fwd.transform(x, lat_mid)[0] for x in ticks(lon_lo, lon_hi)]
-    yt = [fwd.transform(lon_mid, y)[1] for y in ticks(lat_lo, lat_hi)]
-    xl = [dm(x, "E", "W") for x in ticks(lon_lo, lon_hi)]
-    yl = [dm(y, "N", "S") for y in ticks(lat_lo, lat_hi)]
-    keep_x = [(p, t) for p, t in zip(xt, xl) if left < p < right]
-    keep_y = [(p, t) for p, t in zip(yt, yl) if bottom < p < top]
+    w, h = right - left, top - bottom
+    left, right, bottom, top = left - pad * w, right + pad * w, bottom - pad * h, top + pad * h
     ax.set_xlim(left, right)
     ax.set_ylim(bottom, top)
+    ax.set_aspect("equal")
+    if coordinates:
+        inv = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
+        fwd = Transformer.from_crs("EPSG:4326", grid.crs, always_xy=True)
+        lons, lats = inv.transform([left, right, left, right], [bottom, bottom, top, top])
+        lon_lo, lon_hi, lat_lo, lat_hi = min(lons), max(lons), min(lats), max(lats)
+        lat_mid, lon_mid = (lat_lo + lat_hi) / 2, (lon_lo + lon_hi) / 2
+        tx, ty = ticks(lon_lo, lon_hi, 4), ticks(lat_lo, lat_hi, 4)
+        keep_x = [(p, t) for p, t in zip([fwd.transform(x, lat_mid)[0] for x in tx], [dm(x, "E", "W") for x in tx])
+                  if left < p < right]
+        keep_y = [(p, t) for p, t in zip([fwd.transform(lon_mid, y)[1] for y in ty], [dm(y, "N", "S") for y in ty])
+                  if bottom < p < top]
+        _ticks(ax, keep_x, keep_y, fontsize)
+    else:
+        ax.set_xticks([])
+        ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_linewidth(0.8)
+    _furniture(ax, right - left, fontsize, coordinates)
+
+
+def _ticks(ax, keep_x, keep_y, fontsize):
     ax.set_xticks([p for p, _ in keep_x], [t for _, t in keep_x])
     ax.set_yticks([p for p, _ in keep_y], [t for _, t in keep_y])
     ax.tick_params(labelsize=fontsize, direction="in", length=3, top=True, right=True, labeltop=False, labelright=False)
     for lab in ax.get_yticklabels():
         lab.set_rotation(90)
         lab.set_va("center")
-    for s in ax.spines.values():
-        s.set_linewidth(0.8)
     for p, _ in keep_x:
         ax.axvline(p, color="white", lw=0.4, alpha=0.5, ls=(0, (3, 3)))
     for p, _ in keep_y:
         ax.axhline(p, color="white", lw=0.4, alpha=0.5, ls=(0, (3, 3)))
-    # scale bar (alternating black/white), bottom left
-    w, h = right - left, top - bottom
-    L = nice_length(w)
-    x0, y0 = left + w * 0.04, bottom + h * 0.05
-    bar = max(h * 0.012, 1)
+
+
+def _furniture(ax, width_m, fontsize, coordinates):
+    """Scale bar (bottom left) and north arrow (bottom right), both just below the map frame."""
+    import matplotlib.patches as mp
+    from matplotlib.transforms import blended_transform_factory
+
+    tr = blended_transform_factory(ax.transData, ax.transAxes)
+    x_left = ax.get_xlim()[0]
+    L = nice_length(width_m)
+    y = -0.085 if coordinates else -0.04
+    bar = 0.018
     for i in range(4):
-        ax.add_patch(__import__("matplotlib").patches.Rectangle((x0 + i * L / 4, y0), L / 4, bar,
-                     facecolor="black" if i % 2 == 0 else "white", edgecolor="black", lw=0.5, zorder=5))
+        ax.add_patch(mp.Rectangle((x_left + i * L / 4, y), L / 4, bar, transform=tr, clip_on=False,
+                                  facecolor="black" if i % 2 == 0 else "white", edgecolor="black", lw=0.5))
     for v in (0, L / 2, L):
-        ax.text(x0 + v, y0 + bar * 1.8, f"{v:g}", ha="center", va="bottom", fontsize=fontsize - 0.5, zorder=5)
-    ax.text(x0 + L + w * 0.01, y0 + bar / 2, "m", va="center", fontsize=fontsize - 0.5, zorder=5)
-    # north arrow, top right
-    nx, ny = right - w * 0.05, top - h * 0.17
-    ax.annotate("", xy=(nx, top - h * 0.06), xytext=(nx, ny),
-                arrowprops=dict(arrowstyle="simple,head_width=0.7,head_length=0.9", color="black"), zorder=5)
-    ax.text(nx, top - h * 0.05, "N", ha="center", va="bottom", fontsize=fontsize + 2, fontweight="bold", zorder=5)
-    ax.text(x0, bottom + h * 0.02, "Coordinates: WGS 84", ha="left", va="center", fontsize=fontsize - 1.5,
-            color="#333", zorder=5)
+        ax.text(x_left + v, y - 0.008, f"{v:g}", transform=tr, ha="center", va="top", fontsize=fontsize - 0.5,
+                clip_on=False)
+    ax.text(x_left + L * 1.04, y + bar / 2, "m", transform=tr, va="center", fontsize=fontsize - 0.5, clip_on=False)
+    ax.annotate("", xy=(0.985, y + 0.02), xytext=(0.985, y - 0.045), xycoords="axes fraction",
+                arrowprops=dict(arrowstyle="simple,head_width=0.6,head_length=0.8", color="black"),
+                annotation_clip=False)
+    ax.text(0.955, y - 0.012, "N", transform=ax.transAxes, ha="center", va="center", fontsize=fontsize + 1.5,
+            fontweight="bold", clip_on=False)

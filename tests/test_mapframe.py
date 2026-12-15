@@ -17,3 +17,9 @@ def test_folium_frame_adds_north_arrow_and_graticule():
     m = folium.Map(location=[7.44, 3.89], zoom_start=16, control_scale=True)
     html = F.add_frame(m).get_root().render()
     assert "gf-frame" in html and "gf-north" in html and "latLngToContainerPoint" in html
+
+
+def test_frame_coordinates_optional():
+    m = folium.Map(location=[7.44, 3.89], zoom_start=16, control_scale=True)
+    html = F.add_frame(m, coordinates=False).get_root().render()
+    assert "var COORDS = false" in html and "gf-north" in html
