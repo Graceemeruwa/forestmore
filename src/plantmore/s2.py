@@ -175,13 +175,14 @@ def site_grid_10m(boundary, crs: str = "EPSG:32631", res: float = 10.0, pad: flo
 
 
 SCL_WATER = 6
+WATER_BAND = "water share of clear looks (NDWI > 0)"
 
 
 def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
     """Per-pixel NDVI and water of one scene on the target grid.
 
-    NDVI: NaN where not clear land (SCL not 4, 5 or 7). Water: 1 where SCL is water (6), 0 where clear
-    land, NaN otherwise (cloud, shadow, no data)."""
+    NDVI: NaN where not clear land (SCL not 4, 5 or 7). Water: 1 where NDWI = (green - NIR) / (green + NIR)
+    is above 0 (McFeeters 1996), 0 where it is not, NaN where cloud, shadow or no data (SCL not 4-7)."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
@@ -192,7 +193,7 @@ def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
         item = pc.sign(item)
     h, w = shape
     out = {}
-    for band in ("B04", "B08", "SCL"):
+    for band in ("B03", "B04", "B08", "SCL"):
         with rasterio.open(item.assets[band].href) as src, WarpedVRT(
                 src, crs=crs, transform=transform, width=w, height=h, resampling=Resampling.nearest,
                 src_nodata=0, nodata=0) as vrt:
@@ -204,9 +205,12 @@ def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
     ndvi = np.full(shape, np.nan, dtype="float32")
     with np.errstate(divide="ignore", invalid="ignore"):
         ndvi[clear] = (nir[clear] - red[clear]) / (nir[clear] + red[clear])
+    green = out["B03"].astype("float32") - off
+    seen = np.isin(out["SCL"], SCL_KEEP + (SCL_WATER,)) & (green > 0) & (nir > 0)
     water = np.full(shape, np.nan, dtype="float32")
-    water[clear] = 0
-    water[out["SCL"] == SCL_WATER] = 1
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ndwi = (green - nir) / (green + nir)
+    water[seen] = (ndwi[seen] > 0).astype("float32")
     return ndvi, water
 
 
@@ -278,20 +282,21 @@ def write_composite(comp: dict, tif_path, json_path=None):
         d.write(water if water is not None else np.full((h, w), np.nan, "float32"), 3)
         d.set_band_description(1, "NDVI median")
         d.set_band_description(2, "clear observations")
-        d.set_band_description(3, "water share of observations (SCL 6)")
+        d.set_band_description(3, WATER_BAND)
     if json_path:
         Path(json_path).write_text(json.dumps({"dates": comp["dates"], "window": comp["window"],
                                                "n_scenes": len(comp["dates"])}, indent=2))
 
 
-def _bands(path) -> int:
+def _water_band(path):
+    """Description of band 3 (the water band) of an existing map, or None."""
     import rasterio
 
     try:
         with rasterio.open(path) as src:
-            return src.count
+            return src.descriptions[2] if src.count >= 3 else None
     except Exception:
-        return 0
+        return None
 
 
 def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print,
@@ -307,7 +312,7 @@ def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = 
     done = []
     for month, fdir in targets:
         out = fdir / "s2_ndvi.tif"
-        if out.exists() and not redo and _bands(out) >= 3:
+        if out.exists() and not redo and _water_band(out) == WATER_BAND:
             continue
         fdir.mkdir(parents=True, exist_ok=True)
         comp = ndvi_composite(boundary, f"{month}-15", days=days, log=log, **kw)

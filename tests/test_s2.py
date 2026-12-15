@@ -113,7 +113,7 @@ def test_read_scene_on_local_files(tmp_path, monkeypatch):
     item = types.SimpleNamespace(
         id="S2_TEST", datetime=dt.datetime(2022, 3, 1),
         properties={"s2:processing_baseline": "05.00"},
-        assets={k: types.SimpleNamespace(href=str(tmp_path / f"{k}.tif")) for k in ("B04", "B08", "SCL")})
+        assets={k: types.SimpleNamespace(href=str(tmp_path / f"{k}.tif")) for k in ("B03", "B04", "B08", "SCL")})
     monkeypatch.setattr(pc, "sign", lambda it: it)
     site = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
     geom = site.union_all().__geo_interface__
@@ -157,23 +157,25 @@ def test_seasonal_groups_dry_season_across_new_year():
 def _scene(tmp_path, name, ndvi_val, cloud_cols=(), when="2022-11-10", baseline="05.00", x0=597000.0, y0=824000.0,
            water_rows=()):
     """Fake scene files whose NDVI is ndvi_val (offset included), clouds in the given SCL columns,
-    water (SCL 6) in the given SCL rows."""
+    water (green brighter than near-infrared) in the given 10 m rows."""
     off = s2.boa_offset(baseline)
     red = np.full((300, 300), 1000 + off, "uint16")
     nir = (red - off) * (1 + ndvi_val) / (1 - ndvi_val) + off
     scl = np.full((150, 150), 4, "uint8")
     for c in cloud_cols:
         scl[:, c] = 9
+    green = np.full((300, 300), 900 + off, "uint16")           # dimmer than NIR: NDWI < 0 (land)
     for r in water_rows:
-        scl[r, :] = 6
+        green[r, :] = 9000 + off                               # brighter than NIR: NDWI > 0 (water)
     d = tmp_path / name
     d.mkdir()
+    _cog(d / "B03.tif", green, from_origin(x0, y0, 10, 10))
     _cog(d / "B04.tif", red, from_origin(x0, y0, 10, 10))
     _cog(d / "B08.tif", nir.astype("uint16"), from_origin(x0, y0, 10, 10))
     _cog(d / "SCL.tif", scl, from_origin(x0, y0, 20, 20))
     return types.SimpleNamespace(id=name, datetime=dt.datetime.fromisoformat(when),
                                  properties={"s2:processing_baseline": baseline},
-                                 assets={k: types.SimpleNamespace(href=str(d / f"{k}.tif")) for k in ("B04", "B08", "SCL")})
+                                 assets={k: types.SimpleNamespace(href=str(d / f"{k}.tif")) for k in ("B03", "B04", "B08", "SCL")})
 
 
 def test_site_grid_10m_snaps_and_pads():
@@ -225,7 +227,7 @@ def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
     for f in ("2022-11", "2026-12"):
         (tmp_path / f).mkdir()
         (tmp_path / f / "summary.json").write_text("{}")
-    s2.write_composite({"ndvi": np.zeros((2, 2), "float32"), "n_obs": np.ones((2, 2), "int16"),
+    s2.write_composite({"ndvi": np.zeros((2, 2), "float32"), "n_obs": np.ones((2, 2), "int16"),  # current format
                         "water": np.zeros((2, 2), "float32"), "transform": from_origin(0, 0, 10, 10),
                         "crs": "EPSG:32631", "dates": [], "window": ["a", "b"]}, tmp_path / "2022-11" / "s2_ndvi.tif")
     b = gpd.GeoDataFrame(geometry=[box(597800, 823000, 598000, 823200)], crs=32631)
@@ -243,8 +245,8 @@ def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
 
 def test_composite_records_satellite_water(tmp_path):
     # the site (grid) sits in the scene's top-left; make the top 40 m of the scene water (SCL 6) in two of three scenes
-    scenes = [_scene(tmp_path, "w1", 0.6, water_rows=range(0, 150), when="2022-11-01"),
-              _scene(tmp_path, "w2", 0.6, water_rows=range(0, 150), when="2022-11-11"),
+    scenes = [_scene(tmp_path, "w1", 0.6, water_rows=range(0, 300), when="2022-11-01"),
+              _scene(tmp_path, "w2", 0.6, water_rows=range(0, 300), when="2022-11-11"),
               _scene(tmp_path, "w3", 0.6, when="2022-11-21")]
     b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
     reader = lambda it, t, sh, crs: s2.scene_ndvi_on_grid(it, t, sh, crs, sign=False)
