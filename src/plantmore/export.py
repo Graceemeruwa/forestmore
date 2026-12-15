@@ -88,6 +88,9 @@ def _map_extent(grid):
     return [left, right, bottom, top]
 
 
+from .mapframe import frame_axes  # noqa: E402
+
+
 def _scalebar(ax, grid, length_m=100):
     left, bottom, right, top = grid.bounds
     x0, y0 = left + (right - left) * 0.05, bottom + (top - bottom) * 0.05
@@ -152,7 +155,7 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
             fig.text(x + 0.012, 0.875, lab, fontsize=7.5, color="#456")
             fig.text(x + 0.012, 0.847, val, fontsize=14, fontweight="bold")
 
-        ax1 = fig.add_axes([0.06, 0.45, 0.88, 0.36])
+        ax1 = fig.add_axes([0.08, 0.475, 0.86, 0.335])
         ax1.imshow(_rgb_image(rgb), extent=ext, interpolation="bilinear")
         pa = np.ma.masked_where(~plantable, plantable.astype(float))
         ax1.imshow(pa, extent=ext, cmap=ListedColormap(["#ffc400"]), alpha=0.45, interpolation="nearest")
@@ -162,10 +165,9 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
             ax1.scatter(plants_xy_young[:, 0], plants_xy_young[:, 1], s=1.2, c="#ff4fd8", linewidths=0)
         ax1.set_title(f"Drone image {info['flight_a']}: trees (yellow), young plants (pink), plantable ground (orange)",
                       fontsize=8.5, loc="left")
-        ax1.set_xticks([]); ax1.set_yticks([])
-        _scalebar(ax1, grid)
+        frame_axes(ax1, grid)
 
-        ax2 = fig.add_axes([0.06, 0.06, 0.88, 0.36])
+        ax2 = fig.add_axes([0.08, 0.07, 0.86, 0.335])
         ax2.imshow(_rgb_image(rgb).mean(axis=2), extent=ext, cmap="gray", vmin=0, vmax=255, alpha=0.55)
         ch = np.ma.masked_where(~np.isin(change, [1, 2]), change)
         ax2.imshow(ch, extent=ext, cmap=ListedColormap(["#28aa3c", "#dc3228"]), vmin=1, vmax=2, interpolation="nearest")
@@ -174,8 +176,7 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
                    loc="lower right", fontsize=7, framealpha=0.9)
         ax2.set_title(info.get("change_title", f"Change in green cover, {info['flight_b']} to {info['flight_a']}"),
                       fontsize=8.5, loc="left")
-        ax2.set_xticks([]); ax2.set_yticks([])
-        _scalebar(ax2, grid)
+        frame_axes(ax2, grid)
         pdf.savefig(fig)
         plt.close(fig)
 
@@ -193,10 +194,10 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
                     ax.set_title(f"Sentinel-2 NDVI {lab} (mean {mean:.2f})", fontsize=8.5, loc="left")
                 else:
                     ax.text(0.5, 0.5, "not available", ha="center", transform=ax.transAxes)
-                ax.set_xticks([]); ax.set_yticks([])
-            cax = fig.add_axes([0.06, 0.645, 0.88, 0.008])
+                frame_axes(ax, grid, fontsize=5.5)
+            cax = fig.add_axes([0.06, 0.628, 0.88, 0.008])
             fig.colorbar(im, cax=cax, orientation="horizontal").ax.tick_params(labelsize=7)
-            y = 0.6
+            y = 0.585
         cols = list(zones_table.columns)
         rows = zones_table.head(MAX_ZONE_ROWS).values.tolist()
         tab_ax = fig.add_axes([0.06, y - 0.36, 0.88, 0.34])

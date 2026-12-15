@@ -60,6 +60,7 @@ _fresh_plantmore()
 from plantmore import planner, render  # noqa: E402
 from plantmore import site as S  # noqa: E402
 from plantmore.aoi import load_boundary  # noqa: E402
+from plantmore.mapframe import add_frame  # noqa: E402
 
 RESULTS = Path(os.environ.get("GEOFOREST_RESULTS") or ROOT / "results")
 DEFAULT_SITE = "awba"
@@ -267,6 +268,7 @@ def add_young(m, young: pd.DataFrame, show=True, limit=15000):
 
 def show_map(m, key, height=520):
     folium.LayerControl(collapsed=True, position="topright").add_to(m)
+    add_frame(m)       # border with latitude/longitude, north arrow (the scale bar is Leaflet's)
     st_folium(m, height=height, use_container_width=True, returned_objects=[], key=key)
 
 
@@ -993,16 +995,16 @@ def page_change():
                      "Vegetated (% of land)": round(100 * veg / land_ha, 1) if land_ha else None,
                      "Water (ha, satellite)": sat_water_ha(mo)})
     df = pd.DataFrame(rows)
-    df["Change since previous (ha)"] = df["Vegetated (ha)"].diff().round(1)
+    df["Change in vegetated area since previous row (ha)"] = df["Vegetated (ha)"].diff().round(1)
     c = st.columns(len(rows))
     for col, r in zip(c, rows):
         col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha",
-                   None if pd.isna(df.loc[df['Year'] == r['Year'], 'Change since previous (ha)']).all()
-                   else f"{df.loc[df['Year'] == r['Year'], 'Change since previous (ha)'].iloc[0]:+.1f} ha",
+                   None if pd.isna(df.loc[df['Year'] == r['Year'], 'Change in vegetated area since previous row (ha)']).all()
+                   else f"{df.loc[df['Year'] == r['Year'], 'Change in vegetated area since previous row (ha)'].iloc[0]:+.1f} ha",
                    help=f"{r['Source']}: " + ("green share of at least 50% over about 5 m (drone image)" if r["Source"] ==
                                               "Drone" else f"NDVI of {t:.2f} or more (Sentinel-2, 10 m), the level "
                                               "that matches the drone's vegetated area at the drone flights"))
-    st.dataframe(df.astype({"Change since previous (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
+    st.dataframe(df.astype({"Change in vegetated area since previous row (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
     st.markdown(f"**Vegetation change, {short(lo)} to {short(hi)} (drone)**")
     drone_change_block("change")
     if mid:
@@ -1675,12 +1677,12 @@ def page_sat_change():
         rows.append({"Year": short(mo), "Source": "Satellite", "Vegetated (ha)": round(v, 1),
                      "Vegetated (% of land)": round(100 * v / land, 1) if land else None, "Water (ha, satellite)": w})
     df = pd.DataFrame(rows)
-    df["Change since previous (ha)"] = df["Vegetated (ha)"].diff().round(1)
+    df["Change in vegetated area since previous row (ha)"] = df["Vegetated (ha)"].diff().round(1)
     c = st.columns(len(rows))
-    for col, r, ch in zip(c, rows, df["Change since previous (ha)"]):
+    for col, r, ch in zip(c, rows, df["Change in vegetated area since previous row (ha)"]):
         col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha", None if pd.isna(ch) else f"{ch:+.1f} ha",
                    help=f"Sentinel-2 10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
-    st.dataframe(df.astype({"Change since previous (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
+    st.dataframe(df.astype({"Change in vegetated area since previous row (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
     pairs = [(picks[0], picks[-1])] + ([(picks[i], picks[i + 1]) for i in range(len(picks) - 1)] if len(picks) > 2 else [])
     views = [f"{short(a)} to {short(b)}" for a, b in pairs]
     view = st.segmented_control("Change period", views, default=views[0], key="sat-only-change",
