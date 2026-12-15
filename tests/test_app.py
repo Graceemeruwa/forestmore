@@ -37,8 +37,8 @@ def test_page_runs(at, page):
 def test_overview_metrics(at):
     at.sidebar.radio[0].set_value("Overview").run()
     labels = [m.label for m in at.metric]
-    # Dec 2026 has the drone height model, so the first card counts tree crowns from it; vegetation is satellite NDVI
-    assert labels[:4] == ["Tree crowns 2 m+", "Satellite NDVI", "Plantable area", "Seedlings needed"]
+    # Dec 2026: closed canopy, so the plant card counts the Nov 2022 detections still under canopy; NDVI from satellite
+    assert labels[:4] == ["Nov 2022 plants still under canopy", "Satellite NDVI", "Plantable area", "Seedlings needed"]
     assert not any(l.startswith("Green cover") for l in labels)
 
 
@@ -256,7 +256,7 @@ def test_cards_follow_map_view(at):
     assert values[1] == "0.57" and values[2] == "4.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Dec 2026 (dry season)").run()
-    assert at.metric[0].label == "Tree crowns 2 m+" and at.metric[1].value == "0.69" and at.metric[2].value == "0.8 ha"
+    assert at.metric[0].label == "Nov 2022 plants still under canopy" and at.metric[1].value == "0.69" and at.metric[2].value == "0.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Slide to compare").run()
 

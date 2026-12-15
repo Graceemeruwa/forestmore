@@ -103,9 +103,11 @@ def main(argv=None):
         if extra is None:
             import yaml
 
+            from .s2 import satellite_months
+
             cfg = Path("sites") / Path(args.results).name / "site.yaml"
-            extra = [str(m)[:7] for m in ((yaml.safe_load(cfg.read_text()) or {}).get("satellite_dates") or [])] \
-                if cfg.exists() else []
+            flights = sorted(p.name for p in Path(args.results).glob("*") if (p / "summary.json").exists())
+            extra = satellite_months(yaml.safe_load(cfg.read_text()) or {}, flights) if cfg.exists() else []
         print(json.dumps({"maps": update_flight_maps(args.results, days=args.days, redo=args.redo, extra=extra)}))
     elif args.cmd == "reproject":
         import os

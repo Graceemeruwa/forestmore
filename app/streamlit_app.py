@@ -1,4 +1,4 @@
-"""GeoForest - drone and satellite monitoring of restoration sites (Streamlit web app).
+"""GeoForest - geospatial forest monitoring (Streamlit web app).
 
 Run locally:  streamlit run app/streamlit_app.py
 Reads the results the workflow writes to results/<site>/.
@@ -69,7 +69,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "land_ha": "Land (ha)", "green_cover_pct": "Green cover (%)", "plantable_ha": "Plantable (ha)",
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
-        "exg_median": "Greenness score"}
+        }
 PAGES = ["Overview", "Map", "Change analysis", "Trees and species", "Management zones",
          "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
 
@@ -295,20 +295,20 @@ def site_boundary_gdf(site):
 # ------------------------------------------------------------------ sidebar
 
 with st.sidebar:
-    st.markdown('<div class="pm-logo">🌱 GeoForest</div><div class="pm-logo-sub">Drone-based plantation monitoring'
+    st.markdown('<div class="pm-logo">🌱 GeoForest</div><div class="pm-logo-sub">Geospatial Forest Monitoring'
                 '</div>', unsafe_allow_html=True)
     sites = sorted(p.name for p in RESULTS.iterdir() if (p / "site_boundary.geojson").exists()) if RESULTS.exists() else []
     if not sites:
         st.error("No processed sites found in results/.")
         st.stop()
-    site_key = st.selectbox("Plantation", sites, index=sites.index(DEFAULT_SITE) if DEFAULT_SITE in sites else 0,
+    site_key = st.selectbox("Forest Name", sites, index=sites.index(DEFAULT_SITE) if DEFAULT_SITE in sites else 0,
                             format_func=site_title)
     page = st.radio("Menu", PAGES, label_visibility="collapsed")
     with st.expander("Use my own boundary"):
         up = st.file_uploader("Shapefile (.zip), KML/KMZ, GeoJSON or GeoPackage",
                               type=["zip", "kml", "kmz", "geojson", "json", "gpkg"])
         st.caption("All figures are recalculated inside it. Leave empty for the site's own boundary. "
-                   "To add a new plantation with its drone images, use 'Add a site'.")
+                   "To add a new forest site, use 'Add a site'.")
 
 boundary_bytes, boundary_name = (up.getvalue(), up.name) if up is not None else (None, None)
 try:
@@ -336,7 +336,7 @@ boundary_gdf = site_boundary_gdf(site)
 summ_a = S.site_summary(site, flight_a)
 
 _span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
-st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · drone and satellite monitoring</div>'
+st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · Geospatial Forest Monitoring</div>'
             f'<div class="pm-title">{site_title(site_key)}</div>'
             f'<div class="pm-sub">Showing {label(flight_a)}, compared with {label(flight_b)}</div></div>'
             f'<div class="pm-chips"><span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
@@ -651,14 +651,6 @@ def under_canopy(xy, f) -> int:
 
 
 def plant_card(col, f):
-    if f == elevation_month():
-        t = get_tree_tops(site_key, f"{site_key}-{boundary_name}")
-        if t is not None and len(t[0]):
-            col.metric("Tree crowns 2 m+", f"{len(t[0]):,}", f"median {t[0]['height_m'].median():.1f} m tall",
-                       delta_color="off",
-                       help=f"Tree tops in the {label(f)} drone height model, at least 2 m tall and 1.5 m apart. "
-                            "Where crowns have grown together several trees can show as one. See Trees and species.")
-            return
     big, young = plants_for(f)
     n_big = None if big is None else len(big)
     n_young = None if young is None else len(young)
@@ -1190,10 +1182,6 @@ def kpi_values():
     earlier, xy = plant_xy_earlier(dry_flight)
     if closed_canopy(dry_flight) and earlier is not None:
         first = (f"{label(earlier).split(' (')[0]} plants under canopy", f"{under_canopy(xy, dry_flight):,}")
-    if dry_flight == elevation_month():
-        t = get_tree_tops(site_key, f"{site_key}-{boundary_name}")
-        if t is not None:
-            first = ("Tree crowns 2 m+ (height model)", f"{len(t[0]):,}")
     nd = mean_ndvi(flight_a)
     return [first, ("Satellite NDVI", "-" if nd is None else f"{nd:.2f}"),
             ("Plantable area", f"{plant_ha:.1f} ha"), ("Seedlings (3 x 3 m + 15%)", f"{seed:,}")]
@@ -1371,7 +1359,7 @@ def page_add_site():
     if token and repo:
         try:
             commit_files(files, repo, token, f"Add site {title}")
-            st.success(f"Site '{title}' added. Processing has started; it appears in the Plantation list when done.")
+            st.success(f"Site '{title}' added. Processing has started; it appears in the Forest Name list when done.")
         except Exception as e:
             st.error(f"Could not save the site to GitHub ({e}). Use the download below instead.")
             token = None
@@ -1392,7 +1380,7 @@ def page_add_site():
 REFERENCES = [
     ("Woebbecke, D. M., Meyer, G. E., Von Bargen, K., & Mortensen, D. A. (1995). Color indices for weed "
      "identification under various soil, residue, and lighting conditions. Transactions of the ASAE, 38(1), 259-269.",
-     "10.13031/2013.27838", "Excess Green index (green cover, greenness score, seedlings)"),
+     "10.13031/2013.27838", "Excess Green index (drone vegetation cover and change, seedlings)"),
     ("Meyer, G. E., & Neto, J. C. (2008). Verification of color vegetation indices for automated crop imaging "
      "applications. Computers and Electronics in Agriculture, 63(2), 282-293.",
      "10.1016/j.compag.2008.03.009", "Use and limits of colour vegetation indices"),

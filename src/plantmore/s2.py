@@ -295,7 +295,55 @@ def write_composite(comp: dict, tif_path, json_path=None):
         d.set_band_description(4, "MNDWI median")
     if json_path:
         Path(json_path).write_text(json.dumps({"dates": comp["dates"], "window": comp["window"],
-                                               "n_scenes": len(comp["dates"])}, indent=2))
+                                               "n_scenes": len(comp["dates"]),
+                                               "complete": bool(comp.get("complete", True))}, indent=2))
+
+
+DRY_SEASON_MONTH = 12   # one satellite map per dry season, centred on mid-December
+
+
+def dry_season(month: str) -> int:
+    """Dry season (Nov-Mar) a month belongs to, named by the year it starts in; -1 for rainy-season months."""
+    y, m = int(month[:4]), int(month[5:7])
+    return y if m in (11, 12) else (y - 1 if m <= 3 else -1)
+
+
+def satellite_months(cfg: dict, flights: list[str], today: str | None = None) -> list[str]:
+    """Satellite-only months for a site: `satellite_dates` listed in site.yaml, plus, with
+    `satellite: {every_dry_season: true, from: YYYY}`, mid-December of every year from YYYY on whose dry
+    season has no drone flight and whose 45-day window has started."""
+    import pandas as pd
+
+    months = {str(m)[:7] for m in (cfg.get("satellite_dates") or [])}
+    sat = cfg.get("satellite") or {}
+    if sat.get("every_dry_season"):
+        now = pd.Timestamp(today) if today else pd.Timestamp.today()
+        start = int(sat.get("from", min([int(f[:4]) for f in flights] or [2019])))
+        flown = {dry_season(f) for f in flights}
+        for y in range(start, now.year + 1):
+            if y in flown:
+                continue
+            if pd.Timestamp(f"{y}-{DRY_SEASON_MONTH:02d}-15") - pd.Timedelta(days=45) <= now:
+                months.add(f"{y}-{DRY_SEASON_MONTH:02d}")
+    return sorted(months)
+
+
+def _complete(json_path) -> bool:
+    """Whether a map's 45-day window had ended when it was made (else it is redone on the next run)."""
+    import json
+
+    import pandas as pd
+
+    try:
+        d = json.loads(Path(json_path).read_text())
+    except Exception:
+        return False
+    if "complete" in d:
+        return bool(d["complete"])
+    try:   # older record: complete once its window has ended
+        return pd.Timestamp(d["window"][1]) < pd.Timestamp.today().normalize()
+    except (ValueError, TypeError, KeyError, IndexError):
+        return True
 
 
 def _water_band(path):
@@ -310,7 +358,7 @@ def _water_band(path):
 
 
 def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print,
-                       extra: list[str] | None = None, **kw) -> list[str]:
+                       extra: list[str] | None = None, today: str | None = None, **kw) -> list[str]:
     """Write <flight>/s2_ndvi.tif (+ .json) for every flight folder (YYYY-MM) that lacks one, and
     satellite/<YYYY-MM>/s2_ndvi.tif for each extra month (satellite-only dates between flights)."""
     import geopandas as gpd
@@ -322,10 +370,16 @@ def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = 
     done = []
     for month, fdir in targets:
         out = fdir / "s2_ndvi.tif"
-        if out.exists() and not redo and _water_band(out) == WATER_BAND:
+        if out.exists() and not redo and _water_band(out) == WATER_BAND and _complete(fdir / "s2_ndvi.json"):
             continue
         fdir.mkdir(parents=True, exist_ok=True)
         comp = ndvi_composite(boundary, f"{month}-15", days=days, log=log, **kw)
+        import pandas as pd
+
+        try:
+            comp["complete"] = pd.Timestamp(comp["window"][1]) < pd.Timestamp(today or pd.Timestamp.today().date())
+        except (ValueError, TypeError):
+            comp["complete"] = True
         write_composite(comp, out, fdir / "s2_ndvi.json")
         done.append(month)
     return done

@@ -231,7 +231,8 @@ def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
         (tmp_path / f / "summary.json").write_text("{}")
     s2.write_composite({"ndvi": np.zeros((2, 2), "float32"), "n_obs": np.ones((2, 2), "int16"),  # current format
                         "water": np.zeros((2, 2), "float32"), "transform": from_origin(0, 0, 10, 10),
-                        "crs": "EPSG:32631", "dates": [], "window": ["a", "b"]}, tmp_path / "2022-11" / "s2_ndvi.tif")
+                        "crs": "EPSG:32631", "dates": [], "window": ["a", "b"]}, tmp_path / "2022-11" / "s2_ndvi.tif",
+                       tmp_path / "2022-11" / "s2_ndvi.json")
     b = gpd.GeoDataFrame(geometry=[box(597800, 823000, 598000, 823200)], crs=32631)
     calls = []
     monkeypatch.setattr(s2, "ndvi_composite", lambda boundary, center, **kw: calls.append(center) or {
@@ -258,3 +259,33 @@ def test_composite_records_satellite_water(tmp_path):
     s2.write_composite(comp, tmp_path / "o" / "s2_ndvi.tif")
     with rasterio.open(tmp_path / "o" / "s2_ndvi.tif") as r:
         assert r.count == 4 and np.nanmax(r.read(3)) == pytest.approx(2 / 3)
+
+
+def test_satellite_months_every_dry_season():
+    cfg = {"satellite": {"every_dry_season": True, "from": 2022}}
+    flights = ["2022-02", "2022-11", "2026-12"]
+    # 2022 and 2026 dry seasons have drone flights; 2027 window not started yet on 2026-12-15
+    assert s2.satellite_months(cfg, flights, today="2026-12-15") == ["2023-12", "2024-12", "2025-12"]
+    # the 2027 dry season appears once its window has started
+    assert "2027-12" in s2.satellite_months(cfg, flights, today="2027-11-05")
+    assert s2.satellite_months({"satellite_dates": ["2024-12"]}, flights) == ["2024-12"]
+    assert s2.dry_season("2023-02") == 2022 and s2.dry_season("2023-07") == -1
+
+
+def test_incomplete_map_is_redone(tmp_path, monkeypatch):
+    b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
+    calls = []
+
+    def fake(boundary, center, days=45, log=print, **kw):
+        calls.append(center)
+        return {"ndvi": np.zeros((2, 2), "float32"), "n_obs": np.ones((2, 2), "int16"),
+                "water": np.zeros((2, 2), "float32"), "mndwi": np.zeros((2, 2), "float32"),
+                "transform": from_origin(0, 0, 10, 10), "crs": "EPSG:32631", "dates": [],
+                "window": ["2026-10-31", "2027-01-29"]}
+
+    monkeypatch.setattr(s2, "ndvi_composite", fake)
+    s2.update_flight_maps(tmp_path, b, extra=["2026-12"], today="2026-12-15", log=lambda *a: None)
+    s2.update_flight_maps(tmp_path, b, extra=["2026-12"], today="2026-12-22", log=lambda *a: None)   # still open
+    s2.update_flight_maps(tmp_path, b, extra=["2026-12"], today="2027-02-01", log=lambda *a: None)   # completes now
+    s2.update_flight_maps(tmp_path, b, extra=["2026-12"], today="2027-02-08", log=lambda *a: None)   # done: skipped
+    assert calls == ["2026-12-15"] * 3
