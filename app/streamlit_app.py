@@ -61,7 +61,7 @@ from plantmore import planner, render  # noqa: E402
 from plantmore import site as S  # noqa: E402
 from plantmore.aoi import load_boundary  # noqa: E402
 
-RESULTS = ROOT / "results"
+RESULTS = Path(os.environ.get("GEOFOREST_RESULTS") or ROOT / "results")
 DEFAULT_SITE = "awba"
 SITE_NAMES = {"awba": "Awba Dam Rehabilitation Site, University of Ibadan"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -70,6 +70,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         }
+SAT_PAGES = ["Overview", "Change analysis", "Vegetation indices", "Add a site", "About and methods"]
 PAGES = ["Overview", "Map", "Change analysis", "Trees and species", "Management zones",
          "Planting planner", "Vegetation indices", "Downloads", "Add a site", "About and methods"]
 
@@ -213,8 +214,12 @@ def trees_inside(df: pd.DataFrame | None, site, min_score: float) -> pd.DataFram
 
 
 def base_map(site, height=520):
-    b = gpd.GeoSeries.from_xy([site.grid.bounds[0], site.grid.bounds[2]],
-                              [site.grid.bounds[1], site.grid.bounds[3]], crs=site.grid.crs).to_crs(4326)
+    if site is None:     # satellite-only site: frame the boundary
+        x0, y0, x1, y1 = boundary_gdf.to_crs(4326).total_bounds
+        b = gpd.GeoSeries.from_xy([x0, x1], [y0, y1], crs=4326)
+    else:
+        b = gpd.GeoSeries.from_xy([site.grid.bounds[0], site.grid.bounds[2]],
+                                  [site.grid.bounds[1], site.grid.bounds[3]], crs=site.grid.crs).to_crs(4326)
     lat, lon = float(b.y.mean()), float(b.x.mean())
     m = folium.Map(location=[lat, lon], zoom_start=17, max_zoom=21, tiles=None, control_scale=True,
                    zoomSnap=0.25, zoomDelta=0.5)
@@ -292,6 +297,31 @@ def site_boundary_gdf(site):
     return gpd.GeoDataFrame(geometry=[unary_union(geoms).simplify(site.grid.res)], crs=site.grid.crs)
 
 
+def satellite_only(key: str) -> bool:
+    """A site with no processed drone flight: monitored by satellite only."""
+    return not any((RESULTS / key).glob("*/summary.json"))
+
+
+def sat_boundary(key: str, boundary_bytes, boundary_name):
+    """The boundary of a satellite-only site (or the user's own, uploaded)."""
+    if boundary_bytes is None:
+        return gpd.read_file(RESULTS / key / "site_boundary.geojson")
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / boundary_name
+        p.write_bytes(boundary_bytes)
+        return load_boundary(p)
+
+
+def sat_area_ha() -> float:
+    from plantmore.s2 import utm_crs
+
+    return float(boundary_gdf.to_crs(utm_crs(boundary_gdf)).area.sum() / 10_000)
+
+
+def short(month: str) -> str:
+    return label(month).split(" (")[0]
+
+
 # ------------------------------------------------------------------ sidebar
 
 with st.sidebar:
@@ -303,7 +333,8 @@ with st.sidebar:
         st.stop()
     site_key = st.selectbox("Forest Name", sites, index=sites.index(DEFAULT_SITE) if DEFAULT_SITE in sites else 0,
                             format_func=site_title)
-    page = st.radio("Menu", PAGES, label_visibility="collapsed")
+    SAT_ONLY = satellite_only(site_key)
+    page = st.radio("Menu", SAT_PAGES if SAT_ONLY else PAGES, label_visibility="collapsed")
     with st.expander("Use my own boundary"):
         up = st.file_uploader("Shapefile (.zip), KML/KMZ, GeoJSON or GeoPackage",
                               type=["zip", "kml", "kmz", "geojson", "json", "gpkg"])
@@ -311,37 +342,57 @@ with st.sidebar:
                    "To add a new forest site, use 'Add a site'.")
 
 boundary_bytes, boundary_name = (up.getvalue(), up.name) if up is not None else (None, None)
-try:
-    site = get_site(site_key, boundary_bytes, boundary_name)
-except Exception as e:  # bad upload or no overlap
-    st.error(f"Could not use that boundary: {e}")
-    st.stop()
-
-if not site.inside.any() or all(not np.isfinite(site.cover[f]).any() for f in site.flights):
-    st.error("The uploaded boundary does not overlap any drone flight.")
-    st.stop()
-
-flights = S.select_flights(site.flights, site_setting(site_key, "flights"))
-with st.sidebar:
-    st.markdown("**Select years**")
-    flight_a = st.selectbox("Flight", flights, index=len(flights) - 1, format_func=label, key="fa")
-    flight_b = st.selectbox("Compare with", flights, index=0, format_func=label, key="fb")
+if SAT_ONLY:
+    # a site monitored by satellite only: no drone flights, so no drone grid
+    site, flights, flight_a, flight_b, min_score = None, [], None, None, MIN_SCORE
+    try:
+        boundary_gdf = sat_boundary(site_key, boundary_bytes, boundary_name)
+    except Exception as e:
+        st.error(f"Could not use that boundary: {e}")
+        st.stop()
     if up is not None:
-        st.success("Using your boundary")
-# counts, plantable ground and seedlings follow the selected flight (the latest dry-season flight up to it)
-dry_flight, has_dry = S.pick_dry_flight([f for f in flights if f <= flight_a] or flights)
-min_score = MIN_SCORE
+        with st.sidebar:
+            st.success("Using your boundary")
+    _sat = sorted(p.parent.name for p in (RESULTS / site_key / "satellite").glob("*/s2_ndvi.tif"))
+    _span = f"{short(_sat[0])} to {short(_sat[-1])}" if _sat else "maps being made"
+    st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · Geospatial Forest Monitoring</div>'
+                f'<div class="pm-title">{site_title(site_key)}</div>'
+                f'<div class="pm-sub">Satellite monitoring (Sentinel-2), one map per dry season</div></div>'
+                f'<div class="pm-chips"><span class="pm-chip">{sat_area_ha():.1f} ha</span>'
+                f'<span class="pm-chip">{len(_sat)} dry seasons</span>'
+                f'<span class="pm-chip">{_span}</span></div></div>', unsafe_allow_html=True)
+else:
+    try:
+        site = get_site(site_key, boundary_bytes, boundary_name)
+    except Exception as e:  # bad upload or no overlap
+        st.error(f"Could not use that boundary: {e}")
+        st.stop()
 
-boundary_gdf = site_boundary_gdf(site)
-summ_a = S.site_summary(site, flight_a)
+    if not site.inside.any() or all(not np.isfinite(site.cover[f]).any() for f in site.flights):
+        st.error("The uploaded boundary does not overlap any drone flight.")
+        st.stop()
 
-_span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
-st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · Geospatial Forest Monitoring</div>'
-            f'<div class="pm-title">{site_title(site_key)}</div>'
-            f'<div class="pm-sub">Showing {label(flight_a)}, compared with {label(flight_b)}</div></div>'
-            f'<div class="pm-chips"><span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
-            f'<span class="pm-chip">{len(flights)} drone flights</span>'
-            f'<span class="pm-chip">{_span}</span></div></div>', unsafe_allow_html=True)
+    flights = S.select_flights(site.flights, site_setting(site_key, "flights"))
+    with st.sidebar:
+        st.markdown("**Select years**")
+        flight_a = st.selectbox("Flight", flights, index=len(flights) - 1, format_func=label, key="fa")
+        flight_b = st.selectbox("Compare with", flights, index=0, format_func=label, key="fb")
+        if up is not None:
+            st.success("Using your boundary")
+    # counts, plantable ground and seedlings follow the selected flight (the latest dry-season flight up to it)
+    dry_flight, has_dry = S.pick_dry_flight([f for f in flights if f <= flight_a] or flights)
+    min_score = MIN_SCORE
+
+    boundary_gdf = site_boundary_gdf(site)
+    summ_a = S.site_summary(site, flight_a)
+
+    _span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
+    st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · Geospatial Forest Monitoring</div>'
+                f'<div class="pm-title">{site_title(site_key)}</div>'
+                f'<div class="pm-sub">Showing {label(flight_a)}, compared with {label(flight_b)}</div></div>'
+                f'<div class="pm-chips"><span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
+                f'<span class="pm-chip">{len(flights)} drone flights</span>'
+                f'<span class="pm-chip">{_span}</span></div></div>', unsafe_allow_html=True)
 
 
 def tree_count_for(flight):
@@ -473,10 +524,6 @@ def middle_month(months: list[str]):
         return None
     mid = (pd.Timestamp(months[0] + "-15").value + pd.Timestamp(months[-1] + "-15").value) / 2
     return min(sat, key=lambda m: abs(pd.Timestamp(m + "-15").value - mid))
-
-
-def short(month: str) -> str:
-    return label(month).split(" (")[0]
 
 
 def mean_ndvi(month: str):
@@ -902,10 +949,13 @@ def drone_change_block(key: str, height: int = 520):
                f"green share up or down by {S.DENSER_STEP_PCT} points or more.")
 
 
+DEFAULT_VEG_NDVI = 0.57   # matched to the drone's vegetated area at Awba Dam (two flights); used where no match exists
+
+
 @st.cache_data(show_spinner=False, max_entries=4)
 def veg_ndvi_threshold(site_key: str, cache_key: str) -> float:
     """NDVI above which a 10 m pixel counts as vegetated: the value that best reproduces the drone's vegetated area
-    at the drone flights (0.5 where there are no two drone flights to match)."""
+    at the drone flights (DEFAULT_VEG_NDVI where there are no two drone flights to match)."""
     land = site.inside & ~site.water
     pairs = []
     for f in flights:
@@ -913,8 +963,8 @@ def veg_ndvi_threshold(site_key: str, cache_key: str) -> float:
         if nd is not None:
             pairs.append((nd, S.vegetated(site.cover[f], land, site.grid.res)))
     if len(pairs) < 2:
-        return 0.5
-    best, best_err = 0.5, None
+        return DEFAULT_VEG_NDVI
+    best, best_err = DEFAULT_VEG_NDVI, None
     for t in np.arange(0.30, 0.80, 0.01):
         err = sum((float((np.isfinite(nd) & land & (nd >= t)).sum()) - float((v & land).sum())) ** 2 for nd, v in pairs)
         if best_err is None or err < best_err:
@@ -952,7 +1002,7 @@ def page_change():
                    help=f"{r['Source']}: " + ("green share of at least 50% over about 5 m (drone image)" if r["Source"] ==
                                               "Drone" else f"NDVI of {t:.2f} or more (Sentinel-2, 10 m), the level "
                                               "that matches the drone's vegetated area at the drone flights"))
-    st.dataframe(df, hide_index=True, use_container_width=True)
+    st.dataframe(df.astype({"Change since previous (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
     st.markdown(f"**Vegetation change, {short(lo)} to {short(hi)} (drone)**")
     drone_change_block("change")
     if mid:
@@ -1387,27 +1437,41 @@ def page_add_site():
     from plantmore.sites import commit_files, package_zip, parse_drive_link, site_files
 
     st.subheader("Add a site")
-    st.markdown("Add another plantation with its boundary and a link to its drone images. Processing runs "
-                "automatically on GitHub (usually under an hour per flight), then the site appears in the "
-                "Plantation list.")
+    st.markdown("Add another forest site. Choose what you have: drone images, a boundary for satellite monitoring, "
+                "or both. Processing runs automatically on GitHub, then the site appears in the Forest Name list.")
+    SOURCES = {"Drone images only": "drone", "Satellite only (boundary, no drone images)": "satellite",
+               "Drone and satellite": "both"}
+    choice = st.radio("What do you have for this site?", list(SOURCES), index=2, key="add-source",
+                      help="Satellite only: upload the site boundary and get yearly dry-season vegetation (NDVI), "
+                           "vegetated area, water and change maps from Sentinel-2, with no drone images needed. "
+                           "Drone images add tree counts, plantable ground, seedling numbers and fine change maps.")
+    source = SOURCES[choice]
     with st.form("add-site"):
         title = st.text_input("Site name", placeholder="e.g. Botanical Garden teak block")
-        link = st.text_input("Link to the drone images (Google Drive)",
-                             placeholder="https://drive.google.com/drive/folders/...",
-                             help="A Drive folder with one orthomosaic (GeoTIFF) per flight, with the month and year "
-                                  "in the folder or file name (e.g. 'March_2026'), or a link to a single GeoTIFF. "
-                                  "Share it as 'Anyone with the link can view'.")
-        c = st.columns(2)
-        year = c[0].selectbox("Flight year (single image only)", list(range(2015, 2031))[::-1],
-                              index=list(range(2015, 2031))[::-1].index(2026))
-        month = c[1].selectbox("Flight month (single image only)", list(range(1, 13)), format_func=lambda m: MONTHS[m - 1])
-        bfile = st.file_uploader("Site boundary (optional): zipped shapefile, KML/KMZ, GeoJSON or GeoPackage",
+        link, year, month, sat_from = None, 2026, 1, 2019
+        if source in ("drone", "both"):
+            link = st.text_input("Link to the drone images (Google Drive)",
+                                 placeholder="https://drive.google.com/drive/folders/...",
+                                 help="A Drive folder with one orthomosaic (GeoTIFF) per flight, with the month and "
+                                      "year in the folder or file name (e.g. 'March_2026'), or a link to a single "
+                                      "GeoTIFF. Share it as 'Anyone with the link can view'.")
+            c = st.columns(2)
+            year = c[0].selectbox("Flight year (single image only)", list(range(2015, 2031))[::-1],
+                                  index=list(range(2015, 2031))[::-1].index(2026))
+            month = c[1].selectbox("Flight month (single image only)", list(range(1, 13)),
+                                   format_func=lambda m: MONTHS[m - 1])
+        if source in ("satellite", "both"):
+            sat_from = st.selectbox("Satellite maps from (dry season of)", list(range(2017, 2027)), index=2,
+                                    help="One Sentinel-2 map per dry season (mid-December) from this year on; "
+                                         "each new year is added automatically.")
+        need = "required" if source == "satellite" else "optional: else the area the flights cover"
+        bfile = st.file_uploader(f"Site boundary ({need}): zipped shapefile, KML/KMZ, GeoJSON or GeoPackage",
                                  type=["zip", "kml", "kmz", "geojson", "json", "gpkg"])
         go_ = st.form_submit_button("Check and add site", type="primary")
     if not go_:
         return
     try:
-        kind, _ = parse_drive_link(link)
+        kind = parse_drive_link(link)[0] if source != "satellite" else None
         geojson = None
         if bfile is not None:
             with tempfile.TemporaryDirectory() as td:
@@ -1416,7 +1480,8 @@ def page_add_site():
                 b = load_boundary(p)
             geojson = b.to_crs(4326).to_json()
             st.success(f"Boundary read: {b['area_ha'].iloc[0]:.2f} ha.")
-        slug, files = site_files(title, link, geojson, f"{year}-{month:02d}" if kind == "file" else None)
+        slug, files = site_files(title, link, geojson, f"{year}-{month:02d}" if kind == "file" else None,
+                                 source=source, satellite_from=sat_from)
     except Exception as e:
         st.error(f"Please check the details: {e}")
         return
@@ -1515,20 +1580,24 @@ def page_about():
   (near-infrared - red) / (near-infrared + red); about 0 for bare ground, about 0.8 for dense green leaves. Each
   map is the median of the clear scenes within about 45 days of the month shown. The drone's ordinary colour
   camera has no near-infrared band, so vegetation figures come from the satellite.
-- **Water**: grey, smooth, unsaturated areas found in at least half of the flights.
+- **Water**: from the satellite, for each date: 10 m pixels whose median MNDWI (green and shortwave-infrared
+  bands) is above -0.2.
 - **Larger trees**: crowns found with DeepForest, a pre-trained deep-learning crown detector, on 10 cm images.
   Each has a confidence score (0-1) for how sure the detector is.
 - **Young trees and seedlings**: small, round, strongly green crowns (about 0.45-2.3 m across) found on the
   full-detail 3 cm image. Both counts are reliable in dry-season flights and uncalibrated until checked
   against hand counts. Crown size is width seen from above, not height.
-- **Change**: difference in NDVI between two dry-season months (the two flights and Dec 2024 between them). A
-  rise of 0.1 or more counts as greener, a fall of 0.1 or more as less green.
+- **Change**: from the drone images. The share of green pixels is averaged over about 5 m; a place is vegetated
+  when that share is 50% or more. Became vegetated / lost vegetation compare the two flights; denser or thinner
+  means vegetated in both with the share up or down by 25 points or more. The year between the flights (Dec 2024)
+  comes from the satellite: vegetated where NDVI is at or above the level that reproduces the drone's vegetated
+  area at the two flights.
 - **Plantable ground**: open ground in a dry-season flight (when grass is brown), away from water and from every
   detected tree or seedling. Roads, paths and buildings inside the boundary are not separated yet.
 - **Seedlings**: square spacing s gives 10,000 / s² per hectare (3 x 3 m = 1,111); triangular gives
   10,000 / (0.866 x s²); plus an allowance for replacing seedlings that die.
-- **Vegetation trend**: Sentinel-2 NDVI (10 m), updated weekly. Compare the same season each year: the
-  dry-season/rainy-season swing is larger than the year-to-year change.
+- **Vegetation indices**: one Sentinel-2 NDVI map per dry season (mid-December), every year from 2022, added
+  automatically. Using the same season each year keeps the rains out of the comparison.
 - **Tree crowns and heights**: from the drone survey's surface model (DEM). Ground level is estimated from the
   lowest visible points (lowest point per 5 m block, lowest block within 15 m, smoothed over 5 m); tree tops are
   high points at least 2 m above it and 1.5 m apart. Crowns that have grown together can show as one.
@@ -1548,15 +1617,126 @@ temporary {BLOCK_M} m blocks until the department's zones are added. Open ground
 the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is green (Excess Green above 0.05).
 """)
     references_block()
-    rows = [site.summaries[f] for f in flights]
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    if site is None:
+        return
+    rows = pd.DataFrame([site.summaries[f] for f in flights])
+    rows = rows[[c for c in rows.columns if "green" not in c and "exg" not in c]]   # vegetation figures are NDVI
+    st.markdown("**Drone flights used**")
+    st.dataframe(rows, hide_index=True, use_container_width=True)
 
 
-{
-    "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and species": page_trees,
-    "Management zones": page_zones, "Planting planner": page_planner, "Vegetation indices": page_indices,
-    "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
-}[page]()
-st.markdown('<div class="pm-foot">GeoForest · drone imagery analysed with open methods (see About and methods for '
+# ------------------------------------------------------------------ sites monitored by satellite only
+
+def sat_vegetated(month: str):
+    """(vegetated ha, land ha, water ha) on the 10 m satellite map: vegetated where NDVI >= DEFAULT_VEG_NDVI."""
+    n = get_ndvi(site_key, month, f"{site_key}-{boundary_name}")
+    if n is None:
+        return None
+    a, g, info, _ = n
+    px = g.res ** 2 / 10_000
+    ok = np.isfinite(a)
+    return float((ok & (a >= DEFAULT_VEG_NDVI)).sum() * px), float(ok.sum() * px), info.get("water_ha")
+
+
+def page_sat_overview():
+    months = ndvi_months()
+    if not months:
+        st.info("The satellite maps for this site are being made. They are added automatically by the weekly "
+                "satellite update (one map per dry season); check back after the next run.")
+        return
+    first, last = months[0], months[-1]
+    v0, vl = mean_ndvi(first), mean_ndvi(last)
+    g0, gl = sat_vegetated(first), sat_vegetated(last)
+    c = st.columns(4)
+    c[0].metric(f"Satellite NDVI {short(last)}", "-" if vl is None else f"{vl:.2f}",
+                None if v0 is None or vl is None or first == last else f"{vl - v0:+.2f} since {short(first)}",
+                help="Mean NDVI of the site's land, Sentinel-2 (10 m), dry season.")
+    c[1].metric(f"Vegetated {short(last)}", f"{gl[0]:.1f} ha",
+                None if first == last else f"{gl[0] - g0[0]:+.1f} ha since {short(first)}",
+                help=f"10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
+    c[2].metric(f"Share vegetated {short(last)}", f"{100 * gl[0] / gl[1]:.0f}%" if gl[1] else "-")
+    c[3].metric(f"Water {short(last)}", "-" if gl[2] is None else f"{gl[2]:.1f} ha",
+                help="Open water from the satellite (MNDWI).")
+    dry_season_chart(months, title="Dry-season NDVI by year (satellite)")
+    ndvi_explorer("sat-overview", change_first=False)
+
+
+def page_sat_change():
+    st.subheader("Change analysis (satellite)")
+    months = ndvi_months()
+    if len(months) < 2:
+        st.info("Change needs at least two dry seasons. More are added automatically each year.")
+        return
+    mid = middle_month(months)
+    picks = sorted({months[0], months[-1]} | ({mid} if mid else set()))
+    rows = []
+    for mo in picks:
+        v, land, w = sat_vegetated(mo)
+        rows.append({"Year": short(mo), "Source": "Satellite", "Vegetated (ha)": round(v, 1),
+                     "Vegetated (% of land)": round(100 * v / land, 1) if land else None, "Water (ha, satellite)": w})
+    df = pd.DataFrame(rows)
+    df["Change since previous (ha)"] = df["Vegetated (ha)"].diff().round(1)
+    c = st.columns(len(rows))
+    for col, r, ch in zip(c, rows, df["Change since previous (ha)"]):
+        col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha", None if pd.isna(ch) else f"{ch:+.1f} ha",
+                   help=f"Sentinel-2 10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
+    st.dataframe(df.astype({"Change since previous (ha)": object}).fillna("-"), hide_index=True, use_container_width=True)
+    pairs = [(picks[0], picks[-1])] + ([(picks[i], picks[i + 1]) for i in range(len(picks) - 1)] if len(picks) > 2 else [])
+    views = [f"{short(a)} to {short(b)}" for a, b in pairs]
+    view = st.segmented_control("Change period", views, default=views[0], key="sat-only-change",
+                                label_visibility="collapsed") or views[0]
+    a, b = pairs[views.index(view)]
+    na, nb = (get_ndvi(site_key, x, f"{site_key}-{boundary_name}") for x in (a, b))
+    A, B, g = na[0], nb[0], nb[1]
+    va, vb = np.isfinite(A) & (A >= DEFAULT_VEG_NDVI), np.isfinite(B) & (B >= DEFAULT_VEG_NDVI)
+    ok = np.isfinite(A) & np.isfinite(B)
+    cls = np.full(A.shape, S.NODATA, "uint8")
+    cls[ok] = S.NO_VEG
+    cls[ok & ~va & vb] = S.BECAME_VEG
+    cls[ok & va & ~vb] = S.LOST_VEG
+    cls[ok & va & vb] = S.STABLE_VEG
+    px = g.res ** 2 / 10_000
+    cc = st.columns(2)
+    cc[0].metric("Became vegetated", f"{(cls == S.BECAME_VEG).sum() * px:.1f} ha")
+    cc[1].metric("Lost vegetation", f"{(cls == S.LOST_VEG).sum() * px:.1f} ha")
+    m = base_map(None, 460)
+    add_overlay(m, render.classes_overlay(cls, g, {k: col for k, _, col in CHANGE_CLASSES}),
+                f"Vegetation change {short(a)} to {short(b)} (satellite)", opacity=0.85)
+    add_boundary(m, boundary_gdf)
+    show_map(m, key=f"sat-only-chg-{a}-{b}", height=460)
+    st.markdown("".join(f'<span class="pm-chip-dark" style="background:rgba{col[:3] + (0.9,)}">{name}</span>'
+                        for k, name, col in CHANGE_CLASSES if k in (S.BECAME_VEG, S.LOST_VEG)), unsafe_allow_html=True)
+    st.caption(f"Sentinel-2, 10 m pixels, dry season each year: vegetated where NDVI is {DEFAULT_VEG_NDVI} or more "
+               "(the level that matches drone-mapped vegetation at Awba Dam). Water removed.")
+
+
+def page_sat_about():
+    st.subheader("About and methods")
+    st.markdown(f"""
+This site is monitored by **satellite only** (no drone images). Each dry season (mid-December) a Sentinel-2 map
+is made automatically: the median of the clear scenes within about 45 days, on 10 m pixels.
+
+- **NDVI** = (near-infrared - red) / (near-infrared + red): about 0 for bare ground, about 0.8 for dense green leaves.
+- **Vegetated**: NDVI of {DEFAULT_VEG_NDVI} or more, the level that reproduces the drone-mapped vegetated area at the
+  Awba Dam site.
+- **Water**: median MNDWI (green and shortwave-infrared bands) above -0.2.
+- **Change**: vegetated in one dry season and not the other.
+
+Tree counts, plantable ground and seedling numbers need drone images. To add them, add a drone image link to this
+site (Add a site, "Drone and satellite").
+""")
+    references_block()
+
+
+if SAT_ONLY:
+    {"Overview": page_sat_overview, "Change analysis": page_sat_change, "Vegetation indices": page_indices,
+     "Add a site": page_add_site, "About and methods": page_sat_about}[page]()
+else:
+    {
+        "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and species": page_trees,
+        "Management zones": page_zones, "Planting planner": page_planner, "Vegetation indices": page_indices,
+        "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
+    }[page]()
+st.markdown('<div class="pm-foot">GeoForest · drone and satellite imagery analysed with open methods (see About and methods for '
             'references) · counts are estimates until checked against field plots.</div>', unsafe_allow_html=True)
 release_memory()

@@ -34,6 +34,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -q -e ".[geo,satellite]"
+      - name: prepare satellite-only sites
+        run: python -m plantmore.sites satellite-sites
       - name: update NDVI series for each site
         run: |
           status=0
@@ -52,7 +54,7 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f results/*/s2_ndvi.csv results/*/s2_log.txt results/*/*/s2_ndvi.tif results/*/*/s2_ndvi.json results/*/satellite/*/s2_ndvi.* results/*/meta_chm.* results/*/meta_treetops.csv 2>/dev/null || true
+          git add -f results/*/site_boundary.geojson results/*/site.json results/*/s2_ndvi.csv results/*/s2_log.txt results/*/*/s2_ndvi.tif results/*/*/s2_ndvi.json results/*/satellite/*/s2_ndvi.* results/*/meta_chm.* results/*/meta_treetops.csv 2>/dev/null || true
           git commit -m "Update Sentinel-2 NDVI" || { echo "no change"; exit 0; }
           git pull --rebase
           git push

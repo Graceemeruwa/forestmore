@@ -42,13 +42,14 @@ def tiles_for(boundary, zoom: int = 10) -> list[str]:
 
 
 def read_chm(boundary, url_for=lambda qk: f"/vsicurl/{BUCKET}{V2}/chm/{qk}.tif", res: float = 1.0,
-             crs: str = "EPSG:32631"):
+             crs: str | None = None):
     """Canopy height (m, float32, NaN outside) on a 1 m UTM grid over the boundary, plus the grid."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.transform import from_origin
     from rasterio.vrt import WarpedVRT
 
+    crs = crs or boundary.estimate_utm_crs().to_string()
     b = boundary.to_crs(crs)
     minx, miny, maxx, maxy = b.total_bounds
     minx, miny = math.floor(minx / res) * res, math.floor(miny / res) * res

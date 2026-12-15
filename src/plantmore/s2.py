@@ -161,10 +161,16 @@ def _read_scene(item, geom_utm, crs_site, min_clear):
 
 # ---------------------------------------------------------------- NDVI maps at flight dates
 
-def site_grid_10m(boundary, crs: str = "EPSG:32631", res: float = 10.0, pad: float = 20.0):
+def utm_crs(boundary) -> str:
+    """The UTM zone of the site (EPSG:32631 for Ibadan), so a site anywhere gets metre pixels."""
+    return boundary.estimate_utm_crs().to_string()
+
+
+def site_grid_10m(boundary, crs: str | None = None, res: float = 10.0, pad: float = 20.0):
     """(transform, (height, width), crs) of a 10 m grid over the boundary, snapped to multiples of `res`."""
     import math
 
+    crs = crs or utm_crs(boundary)
     from rasterio.transform import from_origin
 
     minx, miny, maxx, maxy = boundary.to_crs(crs).total_bounds
@@ -393,7 +399,7 @@ def fetch_ndvi(boundary, start: str, end: str, max_cloud: float = 70, min_clear:
 
     b = boundary.to_crs(4326)
     bbox = list(b.total_bounds)
-    site_crs = "EPSG:32631"
+    site_crs = utm_crs(boundary)
     geom_utm = boundary.to_crs(site_crs).union_all().__geo_interface__
     cat = pystac_client.Client.open(STAC_URL, modifier=pc.sign_inplace)
     items = list(cat.search(collections=[COLLECTION], bbox=bbox, datetime=f"{start}/{end}",

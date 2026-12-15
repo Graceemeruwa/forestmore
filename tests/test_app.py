@@ -267,3 +267,50 @@ def test_cards_follow_map_view(at):
     assert at.metric[0].label == "Nov 2022 plants still under canopy" and 0.6 <= float(at.metric[1].value) <= 0.8 and at.metric[2].value == "0.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Slide to compare").run()
+
+
+def test_add_site_has_three_options(at):
+    at.sidebar.radio[0].set_value("Add a site").run()
+    r = [w for w in at.radio if w.key == "add-source"][0]
+    assert r.options == ["Drone images only", "Satellite only (boundary, no drone images)", "Drone and satellite"]
+    r.set_value("Satellite only (boundary, no drone images)").run()
+    assert not at.exception
+    labels = [w.label for w in at.text_input]
+    assert "Site name" in labels and not any("drone images" in x for x in labels)
+
+
+def _satellite_only_results(root):
+    """A satellite-only site built from the Awba satellite maps (no drone flights)."""
+    import json
+    import shutil
+
+    d = root / "river-test"
+    d.mkdir()
+    shutil.copy(RESULTS / "site_boundary.geojson", d / "site_boundary.geojson")
+    (d / "site.json").write_text(json.dumps({"title": "River test reserve", "sources": "satellite"}))
+    for f in sorted(RESULTS.glob("*/s2_ndvi.tif")) + sorted(RESULTS.glob("satellite/*/s2_ndvi.tif")):
+        dest = d / "satellite" / (f.parent.name[:4] + "-12")
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, dest / "s2_ndvi.tif")
+        if f.with_suffix(".json").exists():
+            shutil.copy(f.with_suffix(".json"), dest / "s2_ndvi.json")
+
+
+def test_satellite_only_site(tmp_path, monkeypatch):
+    _satellite_only_results(tmp_path)
+    monkeypatch.setenv("GEOFOREST_RESULTS", str(tmp_path))   # restored after this test
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.sidebar.radio[0].options == ["Overview", "Change analysis", "Vegetation indices", "Add a site",
+                                           "About and methods"]
+    labels = [m.label for m in at.metric]
+    assert labels[:4] == ["Satellite NDVI Dec 2026", "Vegetated Dec 2026", "Share vegetated Dec 2026",
+                          "Water Dec 2026"], labels
+    for page in at.sidebar.radio[0].options:
+        at.sidebar.radio[0].set_value(page).run()
+        assert not at.exception, (page, [e.value for e in at.exception])
+        assert not at.error, (page, [e.value for e in at.error])
+    at.sidebar.radio[0].set_value("Change analysis").run()
+    df = at.dataframe[0].value
+    assert list(df["Year"]) == ["Dec 2022", "Dec 2024", "Dec 2026"] and set(df["Source"]) == {"Satellite"}

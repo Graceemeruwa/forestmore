@@ -59,6 +59,45 @@ def test_site_files_single_image_needs_month():
     assert f"sites/{slug}/boundary.geojson" not in files
 
 
+BOX = json.dumps({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": {
+    "type": "Polygon", "coordinates": [[[3.89, 7.44], [3.892, 7.44], [3.892, 7.442], [3.89, 7.442], [3.89, 7.44]]]}}]})
+
+
+def test_site_files_satellite_only_and_both():
+    slug, files = S.site_files("River Reserve", None, BOX, source="satellite", satellite_from=2020)
+    cfg = yaml.safe_load(files[f"sites/{slug}/site.yaml"])
+    assert "imagery" not in cfg and cfg["sources"] == "satellite"
+    assert cfg["satellite"] == {"every_dry_season": True, "from": 2020}
+    with pytest.raises(ValueError, match="boundary"):
+        S.site_files("River Reserve", None, None, source="satellite")
+    with pytest.raises(ValueError):
+        S.site_files("River Reserve", None, BOX, source="satellite", satellite_from=2010)
+    slug, files = S.site_files("Teak Block", f"https://drive.google.com/drive/folders/{FOLDER}", BOX, source="both")
+    cfg = yaml.safe_load(files[f"sites/{slug}/site.yaml"])
+    assert cfg["imagery"]["id"] == FOLDER and cfg["satellite"]["every_dry_season"]
+    with pytest.raises(ValueError):
+        S.site_files("Teak Block", "", BOX, source="both")
+    S.site_files("Teak Block", f"https://drive.google.com/drive/folders/{FOLDER}", None, source="both")
+    assert S.plan_site(yaml.safe_load(S.site_files("River Reserve", None, BOX, source="satellite")[1][
+        "sites/river-reserve/site.yaml"]), set(), lister=lambda f: 1 / 0) == []
+
+
+def test_prepare_satellite_sites(tmp_path):
+    for path, data in S.site_files("River Reserve", None, BOX, source="satellite")[1].items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_bytes(data)
+    assert S.prepare_satellite_sites(tmp_path / "sites", tmp_path / "results", log=lambda *a: None) == ["river-reserve"]
+    assert (tmp_path / "results/river-reserve/site_boundary.geojson").exists()
+    assert S.prepare_satellite_sites(tmp_path / "sites", tmp_path / "results", log=lambda *a: None) == []
+
+
+def test_satellite_only_months():
+    from plantmore.s2 import satellite_months
+
+    assert satellite_months({"satellite": {"every_dry_season": True, "from": 2022}}, [], today="2026-12-15") == [
+        "2022-12", "2023-12", "2024-12", "2025-12", "2026-12"]
+
+
 def _write_site(root, slug, cfg, boundary=False):
     d = root / slug
     d.mkdir(parents=True)

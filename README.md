@@ -1,38 +1,43 @@
-# GeoForest - drone and satellite monitoring of forest restoration sites
+# GeoForest - Geospatial Forest Monitoring
 
-Drone (UAV) monitoring for tree-planting sites. Put orthomosaics in a Google Drive
-folder; GitHub processes each new flight automatically and the web app shows the
-results. Upload any site boundary in the app to get the figures for that area.
+Monitoring of forest restoration sites from drone (UAV) images, Sentinel-2 satellite images, or both. Put drone
+orthomosaics in a Google Drive folder, or give only a site boundary for satellite monitoring; GitHub processes
+everything automatically and the web app shows the results.
 
-First site: Awba Dam Rehabilitation Site, University of Ibadan, Oyo State, Nigeria
-(RGB flights; the app compares the dry-season flights of November 2022 and December 2026, and new flights
-are picked up automatically).
+First site: Awba Dam Rehabilitation Site, University of Ibadan, Oyo State, Nigeria (RGB drone flights of
+November 2022 and December 2026, the survey's elevation model, and a Sentinel-2 map for every dry season from
+2022 on).
 
 ## What it produces
 
-| Output | How | Notes |
+| Output | Source | How |
 |---|---|---|
-| Green cover | Excess Green index on 10 cm imagery | Any green vegetation; water excluded |
-| Greenness score | Median Excess Green of the land | RGB camera: relative score, not NDVI |
-| Water | Grey, smooth areas agreed across flights | |
-| Larger trees | DeepForest crown detector on 10 cm imagery, with a 0-1 confidence score | Dry-season flights; uncalibrated |
-| Young trees and seedlings | Small, round, strongly green crowns (0.45-2.3 m) on the 3 cm image | Dry-season flights; weeds of similar shape can be counted |
-| Plant positions | Latitude, longitude and crown width (east-west, north-south) per plant | Crown width, not height |
-| Change | Cells that became green / lost green between two flights | Compare same-season flights |
-| Plantable ground | Open ground in a dry-season flight, away from water and existing plants | Roads and paths not yet separated |
-| Seedlings | 10,000 / s² per ha (square), 10,000 / (0.866 s²) (triangular), plus replacements | |
-| Zones | The department's zone map (upload), or temporary blocks until it is added | Per-zone table and download |
-| Vegetation trend | Sentinel-2 NDVI (10 m), weekly, with same-season comparison by year | Microsoft Planetary Computer, no account needed |
-| NDVI maps | Sentinel-2 NDVI median within about 45 days of each drone flight (10 m), and the change between two flights | Same; made by the weekly satellite job (`plantmore s2-maps`) |
-| Tree height before planting | Meta/WRI 1 m canopy height map (CHMv2) and its tall tree tops; over Awba the source images are from 3 Jan 2020, so it is a pre-planting baseline | AWS Open Data, no account needed (`plantmore chm`) |
-| Downloads | Two-page PDF field bulletin and a zip of GeoTIFF maps, plant points (CSV, GeoJSON), zone table and boundary | Built in the app on request |
+| Vegetation (NDVI) | Satellite | Sentinel-2 L2A, 10 m; one map per dry season (mid-December, median of clear scenes within about 45 days), every year, added automatically |
+| Water | Satellite | Median MNDWI above -0.2, for each date |
+| Vegetation change | Drone | Green share averaged over about 5 m; vegetated at 50% or more; became vegetated, lost, denser, thinner |
+| Change analysis | Drone + satellite | Three rows: first flight (drone), middle dry season (satellite, NDVI threshold matched to the drone), latest flight (drone) |
+| Larger trees | Drone | DeepForest crown detector on 10 cm imagery, confidence 0.3 or more |
+| Young trees and seedlings | Drone | Small, round, strongly green crowns (0.45-2.3 m) on the 3 cm image |
+| Tree crowns and heights | Drone elevation model | Tree tops at least 2 m above an estimated ground level |
+| Species | Field inventory sample | Shares and measured heights per species |
+| Plantable ground and seedlings | Drone | Open ground in a dry-season flight, away from water and plants; 10,000 / s² per ha plus 15% replacements |
+| Zones | Upload | The department's zone map, or temporary 100 m blocks until it is added |
+| Tree height before planting | Meta/WRI 1 m canopy height map | Pre-planting baseline (Jan 2020 images over Awba) |
+| Downloads | Both | Two-page PDF bulletin and a zip of GeoTIFF maps, plant points, zone table and boundary |
+
+A site with no drone images (satellite only) gets the NDVI maps, vegetated area, water and change maps.
 
 ## Add a site (plug and play)
 
-In the app, open **Add a site**: give a name, a Google Drive link to the drone images (a folder with one
-orthomosaic per flight, month and year in the folder or file name, or a single GeoTIFF with its flight month),
-and optionally the site boundary (zipped shapefile, KML/KMZ, GeoJSON or GeoPackage). The app checks the link
-and the boundary, then either
+In the app, open **Add a site** and choose what you have:
+
+- **Drone images only**: a Google Drive link (a folder with one orthomosaic per flight, month and year in the
+  folder or file name, or a single GeoTIFF with its flight month); boundary optional.
+- **Satellite only**: the site boundary (zipped shapefile, KML/KMZ, GeoJSON or GeoPackage) and the first year;
+  a Sentinel-2 map is made for every dry season from that year on, and each new year is added automatically.
+- **Drone and satellite**: both of the above.
+
+The app checks the link and the boundary, then either
 
 - saves the site to GitHub itself, if the owner has added a token to the app's Streamlit secrets:
 
@@ -58,11 +63,12 @@ sites/<name>/site.yaml -> Google Drive folder (one RGB orthomosaic per flight)
 discover new flights -> download -> reproject to UTM if needed -> process (10 cm)
    -> young plants (3 cm) -> larger trees (10 cm) -> app layers
    |
-results/<name>/<YYYY-MM>/  summary.json, footprint, display image, cover, greenness, trees.csv, seedlings.csv
+results/<name>/<YYYY-MM>/  summary.json, footprint, display image, cover, trees.csv, seedlings.csv
 results/<name>/site_boundary.geojson, flights.json, site.json
    |  weekly, and after each drone run: .github/workflows/satellite.yml
    v
-Sentinel-2 NDVI series (s2_ndvi.csv), NDVI map at each flight date (<YYYY-MM>/s2_ndvi.tif),
+Sentinel-2 NDVI map at each flight date (<YYYY-MM>/s2_ndvi.tif) and every dry season
+(satellite/<YYYY-12>/s2_ndvi.tif; satellite-only sites are prepared first), NDVI series (s2_ndvi.csv),
 tree height before planting (meta_chm.tif, meta_treetops.csv)
    |
 app/streamlit_app.py  (Streamlit Community Cloud)
@@ -125,11 +131,12 @@ tests/           unit and end-to-end tests
 
 ## Known limits
 
-- RGB camera: no NDVI from the drone; greenness is relative.
+- RGB camera: no near-infrared band, so NDVI comes from the satellite (10 m pixels: patches, not single trees).
 - Tree and seedling counts are uncalibrated until compared with hand-counted plots; wet-season counts are not reliable.
 - Species are not identified: an RGB camera cannot separate species reliably without labelled field examples.
 - Plantable ground does not yet exclude roads, paths, buildings or very recent planting rows.
-- No elevation models, so no tree heights or slope rules.
+- The drone elevation model is a surface model; ground level is estimated, so heights are approximate until a
+  terrain model is added.
 
 ## Methods and references
 

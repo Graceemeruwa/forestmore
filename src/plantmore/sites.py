@@ -47,22 +47,61 @@ def slugify(name: str) -> str:
     return s[:40].rstrip("-")
 
 
-def site_files(title: str, imagery_link: str, boundary_geojson: str | None = None,
-               flight_month: str | None = None) -> tuple[str, dict[str, bytes]]:
-    """Files that define a new site: (slug, {repo path: content})."""
-    kind, fid = parse_drive_link(imagery_link)
-    if kind == "file":
-        if not flight_month or not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", flight_month):
-            raise ValueError("a single image needs its flight month as YYYY-MM")
+SOURCES = ("drone", "satellite", "both")
+
+
+def site_files(title: str, imagery_link: str | None = None, boundary_geojson: str | None = None,
+               flight_month: str | None = None, source: str = "drone",
+               satellite_from: int = 2019) -> tuple[str, dict[str, bytes]]:
+    """Files that define a new site: (slug, {repo path: content}).
+
+    source: "drone" (drone images only), "satellite" (Sentinel-2 only, from a boundary: no drone images
+    needed) or "both". Satellite sites get a dry-season NDVI map for every year from `satellite_from` on,
+    added automatically each year."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {', '.join(SOURCES)}")
     slug = slugify(title)
-    cfg = {"title": title.strip(), "imagery": {"type": kind, "id": fid, "link": imagery_link.strip()},
-           "created": date.today().isoformat()}
-    if kind == "file":
-        cfg["imagery"]["flight"] = flight_month
+    cfg = {"title": title.strip(), "sources": source}
+    if source in ("drone", "both"):
+        kind, fid = parse_drive_link(imagery_link)
+        if kind == "file" and (not flight_month or not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", flight_month)):
+            raise ValueError("a single image needs its flight month as YYYY-MM")
+        cfg["imagery"] = {"type": kind, "id": fid, "link": imagery_link.strip()}
+        if kind == "file":
+            cfg["imagery"]["flight"] = flight_month
+    if source in ("satellite", "both"):
+        if source == "satellite" and not boundary_geojson:   # with drone images, the flights' footprint will do
+            raise ValueError("satellite monitoring needs the site boundary")
+        if not 2017 <= int(satellite_from) <= date.today().year:
+            raise ValueError("the first satellite year must be 2017 or later (Sentinel-2)")
+        cfg["satellite"] = {"every_dry_season": True, "from": int(satellite_from)}
+    cfg["created"] = date.today().isoformat()
     files = {f"sites/{slug}/site.yaml": yaml.safe_dump(cfg, sort_keys=False).encode()}
     if boundary_geojson:
         files[f"sites/{slug}/boundary.geojson"] = boundary_geojson.encode()
     return slug, files
+
+
+def prepare_satellite_sites(sites_root="sites", results_root="results", log=print) -> list[str]:
+    """Write results/<site>/site_boundary.geojson for sites monitored by satellite only, so the satellite
+    workflow picks them up (drone sites get theirs when their first flight is processed)."""
+    out = []
+    for slug, cfg in load_sites(sites_root).items():
+        if cfg.get("imagery") or not cfg.get("boundary_path"):
+            continue
+        rdir = Path(results_root) / slug
+        rdir.mkdir(parents=True, exist_ok=True)
+        dest = rdir / "site_boundary.geojson"
+        src = Path(cfg["boundary_path"])
+        if not dest.exists() or dest.stat().st_mtime < src.stat().st_mtime:
+            from .aoi import load_boundary
+
+            load_boundary(src).to_crs(4326).to_file(dest, driver="GeoJSON")
+            (rdir / "site.json").write_text(json.dumps({"title": cfg.get("title", slug), "sources": "satellite"},
+                                                       indent=2))
+            log(f"{slug}: satellite-only site ready")
+            out.append(slug)
+    return out
 
 
 def package_zip(files: dict[str, bytes]) -> bytes:
@@ -86,6 +125,8 @@ def load_sites(root: str | Path = "sites") -> dict[str, dict]:
 
 def plan_site(cfg: dict, done: set[str], lister=list_drive_tifs) -> list[dict]:
     im = cfg.get("imagery") or {}
+    if not im:                      # satellite-only site: no drone flights to process
+        return []
     if im.get("type") == "file":
         name = im.get("flight")
         if not name or name in done:
@@ -204,7 +245,13 @@ def main(argv=None):
     m.add_argument("--incoming", required=True)
     m.add_argument("--sites", default="sites")
     m.add_argument("--results", default="results")
+    sp = sub.add_parser("satellite-sites", help="prepare satellite-only sites for the satellite workflow")
+    sp.add_argument("--sites", default="sites")
+    sp.add_argument("--results", default="results")
     a = ap.parse_args(argv)
+    if a.cmd == "satellite-sites":
+        print(json.dumps({"sites": prepare_satellite_sites(a.sites, a.results)}))
+        return
     if a.cmd == "plan":
         rows = plan_all(a.sites, a.results, a.all, log=lambda msg: print(msg, file=sys.stderr))
         print(json.dumps({"include": rows}))
@@ -217,4 +264,4 @@ if __name__ == "__main__":
 
 
 __all__ = ["parse_drive_link", "slugify", "site_files", "package_zip", "load_sites", "plan_site", "plan_all",
-           "commit_files", "flight_name"]
+           "commit_files", "flight_name", "prepare_satellite_sites", "SOURCES"]
