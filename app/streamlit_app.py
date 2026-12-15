@@ -442,6 +442,7 @@ def _read_native(path, band: int = 1):
     return a, g
 
 
+WATER_MNDWI = -0.2       # a 10 m pixel is water when its median MNDWI is above -0.2
 NDVI_STEP = 0.1          # an NDVI rise or fall of 0.1 or more counts as greener / less green
 NDVI_DENSE, NDVI_MODERATE = 0.6, 0.4   # NDVI classes for the land cover chart
 
@@ -481,8 +482,8 @@ def get_ndvi(site_key: str, flight: str, cache_key: str):
     if p is None:
         return None
     a, g = _read_native(p)
-    w, _ = _read_native(p, band=3)          # share of clear looks classed as water by Sentinel-2
-    water = np.isfinite(w) & (w >= 0.5)
+    w, _ = _read_native(p, band=4)          # median MNDWI of the clear looks (Sentinel-2)
+    water = np.isfinite(w) & (w > WATER_MNDWI)
     a[water] = np.nan
     info = _json.loads((p.with_suffix(".json")).read_text()) if p.with_suffix(".json").exists() else {}
     info["water_ha"] = None if not np.isfinite(w).any() else round(float(water.sum() * g.res ** 2 / 10_000), 2)
@@ -1127,18 +1128,18 @@ def ndvi_on_grid(site_key: str, month: str, cache_key: str):
     if p is None:
         return None
     a = S.read_on_grid(p, site.grid, resampling="nearest")
-    w = S.read_on_grid(p, site.grid, bands=3, resampling="nearest") if _band_count(p) >= 3 else np.zeros_like(a)
-    a[~site.inside | (w >= 0.5)] = np.nan
+    w = S.read_on_grid(p, site.grid, bands=4, resampling="nearest") if _band_count(p) >= 4 else np.full_like(a, -1)
+    a[~site.inside | (w > WATER_MNDWI)] = np.nan
     return a
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
 def sat_water_on_grid(site_key: str, month: str, cache_key: str):
     p = ndvi_path(site_key, month)
-    if p is None or _band_count(p) < 3:
+    if p is None or _band_count(p) < 4:
         return None
-    w = S.read_on_grid(p, site.grid, bands=3, resampling="nearest")
-    return (w >= 0.5) & site.inside
+    w = S.read_on_grid(p, site.grid, bands=4, resampling="nearest")
+    return (w > WATER_MNDWI) & site.inside
 
 
 def _band_count(p) -> int:

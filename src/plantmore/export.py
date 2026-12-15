@@ -50,7 +50,7 @@ Coordinate system: {crs} (UTM zone 31N, metres). Grid cell: {res} m.
 
 Files
 - ndvi_<YYYY-MM>.tif : Sentinel-2, 10 m. Band 1 NDVI (median of clear scenes within about 45 days of that month),
-  band 2 clear looks, band 3 share of looks classed as water (water where 0.5 or more)
+  band 2 clear looks, band 3 share of looks with MNDWI above 0, band 4 median MNDWI (water where above -0.2)
 - ndvi_change_<from>_to_<to>.tif : NDVI difference (later minus earlier), 10 m
 - plantable.tif : 1 = plantable open ground (drone flight {dry})
 - plants_{dry}.csv / plants_{dry}.geojson : trees and young plants found in the drone image, latitude, longitude, crown size

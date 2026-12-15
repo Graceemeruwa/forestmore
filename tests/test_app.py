@@ -253,9 +253,17 @@ def test_cards_follow_map_view(at):
     labels = [m.label for m in at.metric]
     values = [m.value for m in at.metric]
     assert labels[0] == "Trees and young plants" and values[0] == "10,302"
-    assert values[1] == "0.58" and values[2] == "4.8 ha"
+    assert values[1] == "0.57" and values[2] == "4.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Dec 2026 (dry season)").run()
-    assert at.metric[0].label == "Tree crowns 2 m+" and at.metric[1].value == "0.71" and at.metric[2].value == "0.8 ha"
+    assert at.metric[0].label == "Tree crowns 2 m+" and at.metric[1].value == "0.69" and at.metric[2].value == "0.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Slide to compare").run()
+
+
+def test_change_page_reports_satellite_water(at):
+    at.sidebar.radio[0].set_value("Change analysis").run()
+    water = {m.label: m.value for m in at.metric if m.label.startswith("Water ")}
+    assert list(water) == ["Water Nov 2022", "Water Dec 2024", "Water Dec 2026"]
+    vals = [float(v.split()[0]) for v in water.values()]
+    assert vals[0] > vals[2] > 0                      # open water shrinks as floating plants spread
