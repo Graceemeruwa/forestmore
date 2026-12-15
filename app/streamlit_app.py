@@ -424,13 +424,16 @@ def latest_wet():
 
 # ------------------------------------------------------------------ extra layers (satellite NDVI, Meta canopy height)
 
-def _read_native(path):
-    """A single-band raster at its own resolution, NaN outside the site boundary, plus its grid."""
+def _read_native(path, band: int = 1):
+    """One band of a raster at its own resolution, NaN outside the site boundary, plus its grid."""
     import rasterio
     from rasterio.features import geometry_mask
 
     with rasterio.open(path) as s:
-        a = s.read(1).astype("float32")
+        if band > s.count:
+            a = np.full(s.shape, np.nan, "float32")
+        else:
+            a = s.read(band).astype("float32")
         if s.nodata is not None and not np.isnan(s.nodata):
             a[a == s.nodata] = np.nan
         g = S.Grid(s.transform, s.shape, str(s.crs), float(s.res[0]))
@@ -478,23 +481,19 @@ def get_ndvi(site_key: str, flight: str, cache_key: str):
     if p is None:
         return None
     a, g = _read_native(p)
-    a[water_share(g) > 0.5] = np.nan   # open water mapped from the drone flights
+    w, _ = _read_native(p, band=3)          # share of clear looks classed as water by Sentinel-2
+    water = np.isfinite(w) & (w >= 0.5)
+    a[water] = np.nan
     info = _json.loads((p.with_suffix(".json")).read_text()) if p.with_suffix(".json").exists() else {}
-    return a, g, info
+    info["water_ha"] = None if not np.isfinite(w).any() else round(float(water.sum() * g.res ** 2 / 10_000), 2)
+    return a, g, info, water
 
 
-def water_share(g) -> np.ndarray:
-    """Share (0-1) of each cell of a coarser grid g that is open water in the drone water map."""
-    from rasterio.enums import Resampling
-    from rasterio.warp import reproject
-
-    out = np.zeros(g.shape, "float32")
-    reproject(site.water.astype("float32"), out, src_transform=site.grid.transform, src_crs=site.grid.crs,
-              dst_transform=g.transform, dst_crs=g.crs, resampling=Resampling.average)
-    return out
+def sat_water_ha(month: str):
+    n = get_ndvi(site_key, month, f"{site_key}-{boundary_name}")
+    return None if n is None else n[2].get("water_ha")
 
 
-@st.cache_data(show_spinner=False, max_entries=16)
 def ndvi_overlay(key: tuple, _arr, _grid, change: bool = False):
     if change:
         return render.ramp_overlay(_arr, _grid, render.CHANGE_RAMP, -0.3, 0.3)
@@ -825,7 +824,7 @@ def cover_donut(f=None):
         return
     a = n[0][np.isfinite(n[0])]
     px_ha = n[1].res ** 2 / 10_000
-    water = float((site.water & site.inside).sum() * site.grid.cell_ha)
+    water = float(sat_water_ha(f) or 0.0)
     df = pd.DataFrame({"class": [f"Dense vegetation (NDVI {NDVI_DENSE}+)", f"Moderate ({NDVI_MODERATE}-{NDVI_DENSE})",
                                  f"Sparse or bare (under {NDVI_MODERATE})", "Water"],
                        "ha": [float((a >= NDVI_DENSE).sum() * px_ha),
@@ -890,8 +889,17 @@ def page_change():
                      f"Dense vegetation, NDVI {NDVI_DENSE}+ (ha)": round(float((a >= NDVI_DENSE).sum() * px_ha), 1),
                      f"Moderate, {NDVI_MODERATE}-{NDVI_DENSE} (ha)":
                          round(float(((a >= NDVI_MODERATE) & (a < NDVI_DENSE)).sum() * px_ha), 1),
-                     f"Sparse or bare, under {NDVI_MODERATE} (ha)": round(float((a < NDVI_MODERATE).sum() * px_ha), 1)})
+                     f"Sparse or bare, under {NDVI_MODERATE} (ha)": round(float((a < NDVI_MODERATE).sum() * px_ha), 1),
+                     "Water (ha)": n[2].get("water_ha")})
     if rows:
+        st.markdown("**Water (satellite)**")
+        c = st.columns(len(rows))
+        prev = None
+        for col, r in zip(c, rows):
+            v = r["Water (ha)"]
+            col.metric(f"Water {r['Month']}", "-" if v is None else f"{v:.1f} ha",
+                       None if prev is None or v is None else f"{v - prev:+.1f} ha", delta_color="off")
+            prev = v
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     st.markdown("**Drone images**")
     if flight_a != flight_b:
@@ -1119,13 +1127,36 @@ def ndvi_on_grid(site_key: str, month: str, cache_key: str):
     if p is None:
         return None
     a = S.read_on_grid(p, site.grid, resampling="nearest")
-    a[~site.inside | site.water] = np.nan
+    w = S.read_on_grid(p, site.grid, bands=3, resampling="nearest") if _band_count(p) >= 3 else np.zeros_like(a)
+    a[~site.inside | (w >= 0.5)] = np.nan
     return a
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def sat_water_on_grid(site_key: str, month: str, cache_key: str):
+    p = ndvi_path(site_key, month)
+    if p is None or _band_count(p) < 3:
+        return None
+    w = S.read_on_grid(p, site.grid, bands=3, resampling="nearest")
+    return (w >= 0.5) & site.inside
+
+
+def _band_count(p) -> int:
+    import rasterio
+
+    with rasterio.open(p) as src:
+        return src.count
 
 
 def with_zone_ndvi(tab: pd.DataFrame, zones, zid: np.ndarray, month: str) -> pd.DataFrame:
     """Replace the drone green cover column with the zone's mean satellite NDVI."""
     tab = tab.drop(columns=["green_cover_pct"], errors="ignore")
+    w = sat_water_on_grid(site_key, month, f"{site_key}-{boundary_name}")
+    if w is not None:
+        wha = np.bincount(zid[w & (zid > 0)], minlength=len(zones) + 1)[1:] * site.grid.cell_ha
+        by_zone_w = dict(zip(zones["zone"].values, wha))
+        tab["water_ha"] = tab["zone"].map(by_zone_w).round(2)
+        tab["land_ha"] = (tab["area_ha"] - tab["water_ha"]).clip(lower=0).round(2)
     nd = ndvi_on_grid(site_key, month, f"{site_key}-{boundary_name}")
     if nd is None:
         return tab
@@ -1174,7 +1205,6 @@ def build_package() -> bytes:
 
     g = site.grid
     files = {
-        "water.tif": E.geotiff_bytes(site.water.astype("uint8"), g.transform, g.crs, None, ["water"]),
         "plantable.tif": E.geotiff_bytes(plantable_now().astype("uint8"), g.transform, g.crs, None, ["plantable"]),
         "boundary.geojson": boundary_gdf.to_crs(4326).to_json(),
         "zones.csv": zones_now().to_csv(index=False),

@@ -220,7 +220,7 @@ def test_downloads_build_pdf_and_zip(at):
     [b for b in at.button if b.key == "mk-zip"][0].click().run()
     assert not at.exception, [e.value for e in at.exception]
     names = zipfile.ZipFile(io.BytesIO(at.session_state["zip"])).namelist()
-    for n in ("README.txt", "plantable.tif", "water.tif", "boundary.geojson", "zones.csv", "ndvi_2022-11.tif",
+    for n in ("README.txt", "plantable.tif", "boundary.geojson", "zones.csv", "ndvi_2022-11.tif",
               "before_planting_2020_meta_chm.tif"):
         assert n in names, names
     assert any(n.startswith("plants_") and n.endswith(".geojson") for n in names)

@@ -154,14 +154,18 @@ def test_seasonal_groups_dry_season_across_new_year():
     assert len(s2.seasonal(None)) == 0
 
 
-def _scene(tmp_path, name, ndvi_val, cloud_cols=(), when="2022-11-10", baseline="05.00", x0=597000.0, y0=824000.0):
-    """Fake scene files whose NDVI is ndvi_val (offset included), clouds in the given SCL columns."""
+def _scene(tmp_path, name, ndvi_val, cloud_cols=(), when="2022-11-10", baseline="05.00", x0=597000.0, y0=824000.0,
+           water_rows=()):
+    """Fake scene files whose NDVI is ndvi_val (offset included), clouds in the given SCL columns,
+    water (SCL 6) in the given SCL rows."""
     off = s2.boa_offset(baseline)
     red = np.full((300, 300), 1000 + off, "uint16")
     nir = (red - off) * (1 + ndvi_val) / (1 - ndvi_val) + off
     scl = np.full((150, 150), 4, "uint8")
     for c in cloud_cols:
         scl[:, c] = 9
+    for r in water_rows:
+        scl[r, :] = 6
     d = tmp_path / name
     d.mkdir()
     _cog(d / "B04.tif", red, from_origin(x0, y0, 10, 10))
@@ -183,7 +187,7 @@ def test_scene_ndvi_on_grid_offset_and_clouds(tmp_path):
     it = _scene(tmp_path, "a", 0.6, cloud_cols=[45])
     b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
     t, shape, crs = s2.site_grid_10m(b)
-    a = s2.scene_ndvi_on_grid(it, t, shape, crs, sign=False)
+    a, _ = s2.scene_ndvi_on_grid(it, t, shape, crs, sign=False)
     assert np.nanmedian(a) == pytest.approx(0.6, abs=0.005)
     # SCL column 45 at 20 m covers x 597900-597920 -> those 10 m pixels are NaN
     col = int((597905 - t.c) / 10)
@@ -207,7 +211,7 @@ def test_ndvi_composite_median_and_write(tmp_path):
     assert comp["n_obs"].max() == 2 and comp["dates"] == ["2022-11-01", "2022-11-11"]
     s2.write_composite(comp, tmp_path / "out" / "s2_ndvi.tif", tmp_path / "out" / "s2_ndvi.json")
     with rasterio.open(tmp_path / "out" / "s2_ndvi.tif") as r:
-        assert r.count == 2 and r.crs.to_epsg() == 32631 and r.res == (10, 10)
+        assert r.count == 3 and r.crs.to_epsg() == 32631 and r.res == (10, 10)
     assert json.loads((tmp_path / "out" / "s2_ndvi.json").read_text())["n_scenes"] == 2
 
 
@@ -221,7 +225,9 @@ def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
     for f in ("2022-11", "2026-12"):
         (tmp_path / f).mkdir()
         (tmp_path / f / "summary.json").write_text("{}")
-    (tmp_path / "2022-11" / "s2_ndvi.tif").write_text("x")
+    s2.write_composite({"ndvi": np.zeros((2, 2), "float32"), "n_obs": np.ones((2, 2), "int16"),
+                        "water": np.zeros((2, 2), "float32"), "transform": from_origin(0, 0, 10, 10),
+                        "crs": "EPSG:32631", "dates": [], "window": ["a", "b"]}, tmp_path / "2022-11" / "s2_ndvi.tif")
     b = gpd.GeoDataFrame(geometry=[box(597800, 823000, 598000, 823200)], crs=32631)
     calls = []
     monkeypatch.setattr(s2, "ndvi_composite", lambda boundary, center, **kw: calls.append(center) or {
@@ -233,3 +239,18 @@ def test_update_flight_maps_skips_done(tmp_path, monkeypatch):
     assert s2.update_flight_maps(tmp_path, b, log=lambda *a: None, extra=["2024-12"]) == ["2024-12"]
     assert (tmp_path / "satellite" / "2024-12" / "s2_ndvi.tif").exists()
     assert calls[-1] == "2024-12-15"
+
+
+def test_composite_records_satellite_water(tmp_path):
+    # the site (grid) sits in the scene's top-left; make the top 40 m of the scene water (SCL 6) in two of three scenes
+    scenes = [_scene(tmp_path, "w1", 0.6, water_rows=range(0, 150), when="2022-11-01"),
+              _scene(tmp_path, "w2", 0.6, water_rows=range(0, 150), when="2022-11-11"),
+              _scene(tmp_path, "w3", 0.6, when="2022-11-21")]
+    b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
+    reader = lambda it, t, sh, crs: s2.scene_ndvi_on_grid(it, t, sh, crs, sign=False)
+    comp = s2.ndvi_composite(b, "2022-11-15", searcher=lambda *a: scenes, reader=reader, log=lambda *a: None)
+    w = comp["water"][np.isfinite(comp["water"])]
+    assert w.size and np.allclose(w, 2 / 3)                       # water in 2 of 3 clear looks
+    s2.write_composite(comp, tmp_path / "o" / "s2_ndvi.tif")
+    with rasterio.open(tmp_path / "o" / "s2_ndvi.tif") as r:
+        assert r.count == 3 and np.nanmax(r.read(3)) == pytest.approx(2 / 3)

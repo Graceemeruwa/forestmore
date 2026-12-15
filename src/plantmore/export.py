@@ -49,9 +49,9 @@ Created: {today}
 Coordinate system: {crs} (UTM zone 31N, metres). Grid cell: {res} m.
 
 Files
-- ndvi_<YYYY-MM>.tif : Sentinel-2 NDVI, median of clear scenes within about 45 days of that month (10 m)
+- ndvi_<YYYY-MM>.tif : Sentinel-2, 10 m. Band 1 NDVI (median of clear scenes within about 45 days of that month),
+  band 2 clear looks, band 3 share of looks classed as water (water where 0.5 or more)
 - ndvi_change_<from>_to_<to>.tif : NDVI difference (later minus earlier), 10 m
-- water.tif : 1 = open water (reservoir extent from all drone flights)
 - plantable.tif : 1 = plantable open ground (drone flight {dry})
 - plants_{dry}.csv / plants_{dry}.geojson : trees and young plants found in the drone image, latitude, longitude, crown size
 - tree_crowns_height_model.csv : tree tops from the drone height model, latitude, longitude, height (m), if available

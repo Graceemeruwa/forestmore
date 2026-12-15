@@ -174,8 +174,14 @@ def site_grid_10m(boundary, crs: str = "EPSG:32631", res: float = 10.0, pad: flo
     return from_origin(minx, maxy, res, res), (h, w), crs
 
 
-def scene_ndvi_on_grid(item, transform, shape, crs, sign=True) -> np.ndarray:
-    """Per-pixel NDVI of one scene on the target grid; NaN where not clear (SCL not 4, 5 or 7)."""
+SCL_WATER = 6
+
+
+def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
+    """Per-pixel NDVI and water of one scene on the target grid.
+
+    NDVI: NaN where not clear land (SCL not 4, 5 or 7). Water: 1 where SCL is water (6), 0 where clear
+    land, NaN otherwise (cloud, shadow, no data)."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
@@ -198,7 +204,10 @@ def scene_ndvi_on_grid(item, transform, shape, crs, sign=True) -> np.ndarray:
     ndvi = np.full(shape, np.nan, dtype="float32")
     with np.errstate(divide="ignore", invalid="ignore"):
         ndvi[clear] = (nir[clear] - red[clear]) / (nir[clear] + red[clear])
-    return ndvi
+    water = np.full(shape, np.nan, dtype="float32")
+    water[clear] = 0
+    water[out["SCL"] == SCL_WATER] = 1
+    return ndvi, water
 
 
 def search_scenes(boundary, start: str, end: str, max_cloud: float = 70):
@@ -222,15 +231,17 @@ def ndvi_composite(boundary, center: str, days: int = 45, max_cloud: float = 70,
     start, end = (c - pd.Timedelta(days=days)).strftime("%Y-%m-%d"), (c + pd.Timedelta(days=days)).strftime("%Y-%m-%d")
     transform, shape, crs = site_grid_10m(boundary)
     items = searcher(boundary, start, end, max_cloud)
-    stack, dates = [], []
+    stack, wstack, dates = [], [], []
     for it in items:
         try:
             a = reader(it, transform, shape, crs)
         except Exception as e:
             log(f"skip {getattr(it, 'id', '?')}: {type(e).__name__}: {e}")
             continue
-        if np.isfinite(a).any():
+        a, w = a if isinstance(a, tuple) else (a, np.full(shape, np.nan, "float32"))
+        if np.isfinite(a).any() or np.isfinite(w).any():
             stack.append(a)
+            wstack.append(w)
             dates.append(it.datetime.strftime("%Y-%m-%d"))
     log(f"{center}: {len(items)} scenes in {start}..{end}, {len(stack)} with clear pixels")
     if stack:
@@ -242,10 +253,12 @@ def ndvi_composite(boundary, center: str, days: int = 45, max_cloud: float = 70,
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
                 med = np.nanmedian(arr, axis=0).astype("float32")
+                wshare = np.nanmean(np.stack(wstack), axis=0).astype("float32")
     else:
         n = np.zeros(shape, "int16")
         med = np.full(shape, np.nan, "float32")
-    return {"ndvi": med, "n_obs": n.astype("int16"), "transform": transform, "crs": crs,
+        wshare = np.full(shape, np.nan, "float32")
+    return {"ndvi": med, "n_obs": n.astype("int16"), "water": wshare, "transform": transform, "crs": crs,
             "dates": sorted(set(dates)), "window": [start, end]}
 
 
@@ -255,17 +268,30 @@ def write_composite(comp: dict, tif_path, json_path=None):
     import rasterio
 
     h, w = comp["ndvi"].shape
-    prof = dict(driver="GTiff", width=w, height=h, count=2, dtype="float32", crs=comp["crs"],
+    prof = dict(driver="GTiff", width=w, height=h, count=3, dtype="float32", crs=comp["crs"],
                 transform=comp["transform"], nodata=float("nan"), compress="deflate")
     Path(tif_path).parent.mkdir(parents=True, exist_ok=True)
+    water = comp.get("water")
     with rasterio.open(tif_path, "w", **prof) as d:
         d.write(comp["ndvi"], 1)
         d.write(comp["n_obs"].astype("float32"), 2)
+        d.write(water if water is not None else np.full((h, w), np.nan, "float32"), 3)
         d.set_band_description(1, "NDVI median")
         d.set_band_description(2, "clear observations")
+        d.set_band_description(3, "water share of observations (SCL 6)")
     if json_path:
         Path(json_path).write_text(json.dumps({"dates": comp["dates"], "window": comp["window"],
                                                "n_scenes": len(comp["dates"])}, indent=2))
+
+
+def _bands(path) -> int:
+    import rasterio
+
+    try:
+        with rasterio.open(path) as src:
+            return src.count
+    except Exception:
+        return 0
 
 
 def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print,
@@ -281,7 +307,7 @@ def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = 
     done = []
     for month, fdir in targets:
         out = fdir / "s2_ndvi.tif"
-        if out.exists() and not redo:
+        if out.exists() and not redo and _bands(out) >= 3:
             continue
         fdir.mkdir(parents=True, exist_ok=True)
         comp = ndvi_composite(boundary, f"{month}-15", days=days, log=log, **kw)
