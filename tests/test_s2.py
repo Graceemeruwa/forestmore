@@ -113,7 +113,7 @@ def test_read_scene_on_local_files(tmp_path, monkeypatch):
     item = types.SimpleNamespace(
         id="S2_TEST", datetime=dt.datetime(2022, 3, 1),
         properties={"s2:processing_baseline": "05.00"},
-        assets={k: types.SimpleNamespace(href=str(tmp_path / f"{k}.tif")) for k in ("B03", "B04", "B08", "SCL")})
+        assets={k: types.SimpleNamespace(href=str(tmp_path / f"{k}.tif")) for k in ("B03", "B04", "B08", "B11", "SCL")})
     monkeypatch.setattr(pc, "sign", lambda it: it)
     site = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
     geom = site.union_all().__geo_interface__
@@ -164,18 +164,20 @@ def _scene(tmp_path, name, ndvi_val, cloud_cols=(), when="2022-11-10", baseline=
     scl = np.full((150, 150), 4, "uint8")
     for c in cloud_cols:
         scl[:, c] = 9
-    green = np.full((300, 300), 900 + off, "uint16")           # dimmer than NIR: NDWI < 0 (land)
+    green = np.full((300, 300), 900 + off, "uint16")
+    swir = np.full((150, 150), 2000 + off, "uint16")           # brighter than green: MNDWI < 0 (land)
     for r in water_rows:
-        green[r, :] = 9000 + off                               # brighter than NIR: NDWI > 0 (water)
+        green[r, :] = 3000 + off                               # brighter than SWIR: MNDWI > 0 (water)
     d = tmp_path / name
     d.mkdir()
     _cog(d / "B03.tif", green, from_origin(x0, y0, 10, 10))
+    _cog(d / "B11.tif", swir, from_origin(x0, y0, 20, 20))
     _cog(d / "B04.tif", red, from_origin(x0, y0, 10, 10))
     _cog(d / "B08.tif", nir.astype("uint16"), from_origin(x0, y0, 10, 10))
     _cog(d / "SCL.tif", scl, from_origin(x0, y0, 20, 20))
     return types.SimpleNamespace(id=name, datetime=dt.datetime.fromisoformat(when),
                                  properties={"s2:processing_baseline": baseline},
-                                 assets={k: types.SimpleNamespace(href=str(d / f"{k}.tif")) for k in ("B03", "B04", "B08", "SCL")})
+                                 assets={k: types.SimpleNamespace(href=str(d / f"{k}.tif")) for k in ("B03", "B04", "B08", "B11", "SCL")})
 
 
 def test_site_grid_10m_snaps_and_pads():
@@ -189,7 +191,7 @@ def test_scene_ndvi_on_grid_offset_and_clouds(tmp_path):
     it = _scene(tmp_path, "a", 0.6, cloud_cols=[45])
     b = gpd.GeoSeries([box(597800, 823000, 598000, 823200)], crs=32631)
     t, shape, crs = s2.site_grid_10m(b)
-    a, _ = s2.scene_ndvi_on_grid(it, t, shape, crs, sign=False)
+    a = s2.scene_ndvi_on_grid(it, t, shape, crs, sign=False)[0]
     assert np.nanmedian(a) == pytest.approx(0.6, abs=0.005)
     # SCL column 45 at 20 m covers x 597900-597920 -> those 10 m pixels are NaN
     col = int((597905 - t.c) / 10)
@@ -213,7 +215,7 @@ def test_ndvi_composite_median_and_write(tmp_path):
     assert comp["n_obs"].max() == 2 and comp["dates"] == ["2022-11-01", "2022-11-11"]
     s2.write_composite(comp, tmp_path / "out" / "s2_ndvi.tif", tmp_path / "out" / "s2_ndvi.json")
     with rasterio.open(tmp_path / "out" / "s2_ndvi.tif") as r:
-        assert r.count == 3 and r.crs.to_epsg() == 32631 and r.res == (10, 10)
+        assert r.count == 4 and r.crs.to_epsg() == 32631 and r.res == (10, 10)
     assert json.loads((tmp_path / "out" / "s2_ndvi.json").read_text())["n_scenes"] == 2
 
 
@@ -255,4 +257,4 @@ def test_composite_records_satellite_water(tmp_path):
     assert w.size and np.allclose(w, 2 / 3)                       # water in 2 of 3 clear looks
     s2.write_composite(comp, tmp_path / "o" / "s2_ndvi.tif")
     with rasterio.open(tmp_path / "o" / "s2_ndvi.tif") as r:
-        assert r.count == 3 and np.nanmax(r.read(3)) == pytest.approx(2 / 3)
+        assert r.count == 4 and np.nanmax(r.read(3)) == pytest.approx(2 / 3)

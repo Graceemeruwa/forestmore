@@ -175,14 +175,15 @@ def site_grid_10m(boundary, crs: str = "EPSG:32631", res: float = 10.0, pad: flo
 
 
 SCL_WATER = 6
-WATER_BAND = "water share of clear looks (NDWI > 0)"
+WATER_BAND = "water share of clear looks (MNDWI > 0)"
 
 
 def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
     """Per-pixel NDVI and water of one scene on the target grid.
 
-    NDVI: NaN where not clear land (SCL not 4, 5 or 7). Water: 1 where NDWI = (green - NIR) / (green + NIR)
-    is above 0 (McFeeters 1996), 0 where it is not, NaN where cloud, shadow or no data (SCL not 4-7)."""
+    NDVI: NaN where not clear land (SCL not 4, 5 or 7). Water: 1 where MNDWI = (green - SWIR1) / (green + SWIR1)
+    is above 0 (Xu 2006), 0 where it is not, NaN where cloud, shadow or no data (SCL not 4-7).
+    Returns (ndvi, water, mndwi)."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
@@ -193,7 +194,7 @@ def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
         item = pc.sign(item)
     h, w = shape
     out = {}
-    for band in ("B03", "B04", "B08", "SCL"):
+    for band in ("B03", "B04", "B08", "B11", "SCL"):
         with rasterio.open(item.assets[band].href) as src, WarpedVRT(
                 src, crs=crs, transform=transform, width=w, height=h, resampling=Resampling.nearest,
                 src_nodata=0, nodata=0) as vrt:
@@ -206,12 +207,14 @@ def scene_ndvi_on_grid(item, transform, shape, crs, sign=True):
     with np.errstate(divide="ignore", invalid="ignore"):
         ndvi[clear] = (nir[clear] - red[clear]) / (nir[clear] + red[clear])
     green = out["B03"].astype("float32") - off
-    seen = np.isin(out["SCL"], SCL_KEEP + (SCL_WATER,)) & (green > 0) & (nir > 0)
+    swir = out["B11"].astype("float32") - off
+    seen = np.isin(out["SCL"], SCL_KEEP + (SCL_WATER,)) & (green > 0) & (swir > 0)
     water = np.full(shape, np.nan, dtype="float32")
+    mndwi = np.full(shape, np.nan, dtype="float32")
     with np.errstate(divide="ignore", invalid="ignore"):
-        ndwi = (green - nir) / (green + nir)
-    water[seen] = (ndwi[seen] > 0).astype("float32")
-    return ndvi, water
+        mndwi[seen] = (green[seen] - swir[seen]) / (green[seen] + swir[seen])
+    water[seen] = (mndwi[seen] > 0).astype("float32")
+    return ndvi, water, mndwi
 
 
 def search_scenes(boundary, start: str, end: str, max_cloud: float = 70):
@@ -235,17 +238,20 @@ def ndvi_composite(boundary, center: str, days: int = 45, max_cloud: float = 70,
     start, end = (c - pd.Timedelta(days=days)).strftime("%Y-%m-%d"), (c + pd.Timedelta(days=days)).strftime("%Y-%m-%d")
     transform, shape, crs = site_grid_10m(boundary)
     items = searcher(boundary, start, end, max_cloud)
-    stack, wstack, dates = [], [], []
+    stack, wstack, mstack, dates = [], [], [], []
+    blank = np.full(shape, np.nan, "float32")
     for it in items:
         try:
-            a = reader(it, transform, shape, crs)
+            r = reader(it, transform, shape, crs)
         except Exception as e:
             log(f"skip {getattr(it, 'id', '?')}: {type(e).__name__}: {e}")
             continue
-        a, w = a if isinstance(a, tuple) else (a, np.full(shape, np.nan, "float32"))
+        r = r if isinstance(r, tuple) else (r,)
+        a, w, mi = (tuple(r) + (blank, blank))[:3]
         if np.isfinite(a).any() or np.isfinite(w).any():
             stack.append(a)
             wstack.append(w)
+            mstack.append(mi)
             dates.append(it.datetime.strftime("%Y-%m-%d"))
     log(f"{center}: {len(items)} scenes in {start}..{end}, {len(stack)} with clear pixels")
     if stack:
@@ -258,11 +264,13 @@ def ndvi_composite(boundary, center: str, days: int = 45, max_cloud: float = 70,
                 warnings.simplefilter("ignore", RuntimeWarning)
                 med = np.nanmedian(arr, axis=0).astype("float32")
                 wshare = np.nanmean(np.stack(wstack), axis=0).astype("float32")
+                mmed = np.nanmedian(np.stack(mstack), axis=0).astype("float32")
     else:
         n = np.zeros(shape, "int16")
         med = np.full(shape, np.nan, "float32")
         wshare = np.full(shape, np.nan, "float32")
-    return {"ndvi": med, "n_obs": n.astype("int16"), "water": wshare, "transform": transform, "crs": crs,
+        mmed = np.full(shape, np.nan, "float32")
+    return {"ndvi": med, "n_obs": n.astype("int16"), "water": wshare, "mndwi": mmed, "transform": transform, "crs": crs,
             "dates": sorted(set(dates)), "window": [start, end]}
 
 
@@ -272,7 +280,7 @@ def write_composite(comp: dict, tif_path, json_path=None):
     import rasterio
 
     h, w = comp["ndvi"].shape
-    prof = dict(driver="GTiff", width=w, height=h, count=3, dtype="float32", crs=comp["crs"],
+    prof = dict(driver="GTiff", width=w, height=h, count=4, dtype="float32", crs=comp["crs"],
                 transform=comp["transform"], nodata=float("nan"), compress="deflate")
     Path(tif_path).parent.mkdir(parents=True, exist_ok=True)
     water = comp.get("water")
@@ -282,7 +290,9 @@ def write_composite(comp: dict, tif_path, json_path=None):
         d.write(water if water is not None else np.full((h, w), np.nan, "float32"), 3)
         d.set_band_description(1, "NDVI median")
         d.set_band_description(2, "clear observations")
+        d.write(comp.get("mndwi", np.full((h, w), np.nan, "float32")), 4)
         d.set_band_description(3, WATER_BAND)
+        d.set_band_description(4, "MNDWI median")
     if json_path:
         Path(json_path).write_text(json.dumps({"dates": comp["dates"], "window": comp["window"],
                                                "n_scenes": len(comp["dates"])}, indent=2))
