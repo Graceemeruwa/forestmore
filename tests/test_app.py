@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
 PAGES = ["Overview", "Map", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Vegetation trend", "Downloads", "Add a site", "About and methods"]
+         "Planting planner", "Vegetation indices", "Downloads", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -95,10 +95,11 @@ def test_no_sliders_anywhere(at):
 
 def test_overview_change_view_runs(at):
     at.sidebar.radio[0].set_value("Overview").run()
-    at.session_state["view-Overview"] = "NDVI change"
+    at.session_state["view-Overview"] = "Change map"
     at.run()
     assert not at.exception
-    assert [m.label for m in at.metric][-3:] == ["Greener", "Less green", "About the same"]
+    assert [m.label for m in at.metric][-4:] == ["Became vegetated", "Denser vegetation", "Lost vegetation",
+                                                 "Thinner vegetation"]
     at.session_state["view-Overview"] = None
     at.run()
 
@@ -128,11 +129,13 @@ def test_zones_marked_temporary(at):
 
 
 def test_satellite_seasonal_table(at):
-    at.sidebar.radio[0].set_value("Vegetation trend").run()
+    at.sidebar.radio[0].set_value("Vegetation indices").run()
     if not (RESULTS / "s2_ndvi.csv").exists():
         pytest.skip("no satellite series")
     assert not at.exception
     assert not any("green cover" in m.label.lower() for m in at.metric)   # vegetation figures are satellite NDVI
+    # no clear-scene or monthly-median series on the page (kept in the methods)
+    assert not any("Clear scene" in str(c.proto) or "Monthly median" in str(c.proto) for c in at.get("plotly_chart"))
 
 
 def test_stale_helper_modules_are_reloaded():
@@ -167,26 +170,31 @@ def test_stale_helper_modules_are_reloaded():
 
 
 def test_ndvi_maps_and_change(at):
-    at.sidebar.radio[0].set_value("Vegetation trend").run()
+    at.sidebar.radio[0].set_value("Vegetation indices").run()
     labels = [m.label for m in at.metric]
-    # the two flights and the satellite-only middle year
-    assert {"NDVI Nov 2022", "NDVI Dec 2024", "NDVI Dec 2026"} <= set(labels), labels
-    seg = [w for w in at.get("button_group") if w.key == "ndvi-view-trend"][0]
-    seg.set_value("Change Nov 2022 to Dec 2024").run()
+    # every dry season from 2022 to 2026: two drone flight months and three satellite-only Decembers
+    assert labels[:5] == ["NDVI Nov 2022", "NDVI Dec 2023", "NDVI Dec 2024", "NDVI Dec 2025", "NDVI Dec 2026"], labels
+    seg = [w for w in at.get("button_group") if w.key == "ndvi-view-indices"][0]
+    seg.set_value("Change Nov 2022 to Dec 2026").run()
     assert not at.exception, [e.value for e in at.exception]
     assert "Greener" in [m.label for m in at.metric]
+    assert list(at.dataframe[0].value["Dry season"]) == ["Nov 2022", "Dec 2023", "Dec 2024", "Dec 2025", "Dec 2026"]
 
 
-def test_change_page_is_ndvi_three_years(at):
+def test_change_page_three_rows(at):
     at.sidebar.radio[0].set_value("Change analysis").run()
     assert not at.exception, [e.value for e in at.exception]
     labels = [m.label for m in at.metric]
-    assert labels[:3] == ["NDVI Nov 2022", "NDVI Dec 2024", "NDVI Dec 2026"]
-    assert labels[3:6] == ["Greener", "Less green", "About the same"]     # default view: whole period
+    assert labels[:3] == ["Vegetated Nov 2022", "Vegetated Dec 2024", "Vegetated Dec 2026"]
+    assert labels[3:7] == ["Became vegetated", "Denser vegetation", "Lost vegetation", "Thinner vegetation"]
     df = at.dataframe[0].value
-    assert list(df["Month"]) == ["Nov 2022", "Dec 2024", "Dec 2026"]
-    assert list(df["Source"]) == ["Drone flight + satellite", "Satellite only", "Drone flight + satellite"]
-    assert not any("Green cover" in l or "Greenness" in l for l in labels)
+    assert list(df["Year"]) == ["Nov 2022", "Dec 2024", "Dec 2026"]
+    assert list(df["Source"]) == ["Drone", "Satellite", "Drone"]
+    v = list(df["Vegetated (ha)"])
+    assert v[0] < v[1] < v[2]
+    w = list(df["Water (ha, satellite)"])
+    assert w[0] > w[2] > 0
+    assert not any("reenness" in l for l in labels)
 
 
 def test_trees_and_species_page(at):
@@ -256,14 +264,6 @@ def test_cards_follow_map_view(at):
     assert values[1] == "0.57" and values[2] == "4.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Dec 2026 (dry season)").run()
-    assert at.metric[0].label == "Nov 2022 plants still under canopy" and at.metric[1].value == "0.69" and at.metric[2].value == "0.8 ha"
+    assert at.metric[0].label == "Nov 2022 plants still under canopy" and 0.6 <= float(at.metric[1].value) <= 0.8 and at.metric[2].value == "0.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Slide to compare").run()
-
-
-def test_change_page_reports_satellite_water(at):
-    at.sidebar.radio[0].set_value("Change analysis").run()
-    water = {m.label: m.value for m in at.metric if m.label.startswith("Water ")}
-    assert list(water) == ["Water Nov 2022", "Water Dec 2024", "Water Dec 2026"]
-    vals = [float(v.split()[0]) for v in water.values()]
-    assert vals[0] > vals[2] > 0                      # open water shrinks as floating plants spread

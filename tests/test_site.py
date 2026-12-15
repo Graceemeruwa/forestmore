@@ -185,3 +185,24 @@ def test_select_flights():
     assert S.select_flights(fl, ["2022-11", "2026-12"]) == ["2022-11", "2026-12"]
     assert S.select_flights(fl, ["2022-11", "2026-12", "2030-01"]) == ["2022-11", "2026-12"]
     assert S.select_flights(fl, ["1999-01"]) == fl   # nothing matches: show everything rather than nothing
+
+
+def test_vegetation_change_smooths_and_finds_regrowth():
+    import numpy as np
+
+    from plantmore import site as S
+
+    land = np.ones((60, 60), bool)
+    a = np.zeros((60, 60), "float32")
+    b = np.zeros((60, 60), "float32")
+    a[:, :20] = 80; b[:, :20] = 82          # vegetated both, about the same
+    a[:, 20:40] = 20; b[:, 20:40] = 90      # sparse -> dense: became vegetated
+    a[:, 40:] = 55; b[:, 40:] = 95          # vegetated both, much denser
+    rng = np.random.default_rng(1)
+    a[rng.random(a.shape) < 0.05] = 100     # speckle: isolated green cells must not flip classes
+    out = S.vegetation_change(a, b, land, 0.5)
+    mid = out[:, 25:35]
+    assert (mid == S.BECAME_VEG).mean() > 0.95
+    assert (out[:, 5:15] == S.STABLE_VEG).mean() > 0.95
+    assert (out[:, 45:55] == S.DENSER).mean() > 0.95
+    assert S.vegetated(b, land, 0.5).mean() > 0.95

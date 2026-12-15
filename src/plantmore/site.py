@@ -160,6 +160,55 @@ def change_map(cover_a: np.ndarray, cover_b: np.ndarray, threshold=GREEN_CELL_PC
     return out
 
 
+VEG_WINDOW_M = 5.0     # vegetation share is averaged over about 5 m (a few crowns), not single 0.5 m cells
+VEG_SHARE_PCT = 50     # a place is vegetated when at least half of it is green
+DENSER_STEP_PCT = 25   # vegetated in both years, but the green share rose (or fell) by 25 points or more
+
+# classes of vegetation_change
+NO_VEG, BECAME_VEG, LOST_VEG, STABLE_VEG, DENSER, THINNER, NODATA = 0, 1, 2, 3, 4, 5, 255
+
+
+def smoothed_share(cover: np.ndarray, land: np.ndarray, res: float, window_m: float = VEG_WINDOW_M) -> np.ndarray:
+    """Green share (%) averaged over a moving window of about `window_m`, using land cells only."""
+    from scipy import ndimage as ndi
+
+    k = max(1, int(round(window_m / res))) | 1
+    ok = land & np.isfinite(cover)
+    num = ndi.uniform_filter(np.where(ok, cover, 0.0).astype("float64"), k)
+    den = ndi.uniform_filter(ok.astype("float64"), k)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(den > 0, num / den, np.nan)
+    out[~ok] = np.nan
+    return out.astype("float32")
+
+
+def vegetation_change(cover_a, cover_b, land, res: float, window_m: float = VEG_WINDOW_M,
+                      veg_pct: float = VEG_SHARE_PCT, step_pct: float = DENSER_STEP_PCT) -> np.ndarray:
+    """Vegetation change between two drone flights from the green share of each cell, smoothed over ~5 m.
+
+    Classes: BECAME_VEG (not vegetated -> vegetated), LOST_VEG (vegetated -> not), DENSER / THINNER (vegetated
+    in both, share up / down by `step_pct` or more), STABLE_VEG, NO_VEG, NODATA."""
+    sa = smoothed_share(cover_a, land, res, window_m)
+    sb = smoothed_share(cover_b, land, res, window_m)
+    ok = np.isfinite(sa) & np.isfinite(sb)
+    va, vb = sa >= veg_pct, sb >= veg_pct
+    out = np.full(sa.shape, NODATA, "uint8")
+    out[ok & ~va & ~vb] = NO_VEG
+    out[ok & ~va & vb] = BECAME_VEG
+    out[ok & va & ~vb] = LOST_VEG
+    both = ok & va & vb
+    out[both] = STABLE_VEG
+    out[both & (sb - sa >= step_pct)] = DENSER
+    out[both & (sa - sb >= step_pct)] = THINNER
+    return out
+
+
+def vegetated(cover, land, res: float) -> np.ndarray:
+    """Vegetated cells (green share of at least 50% over ~5 m)."""
+    s = smoothed_share(cover, land, res)
+    return np.isfinite(s) & (s >= VEG_SHARE_PCT)
+
+
 # ---------------------------------------------------------------- plantable
 
 def near_points(xy, grid: "Grid", radius_m: float) -> np.ndarray:

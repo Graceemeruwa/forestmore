@@ -155,3 +155,5 @@ div[data-testid="stButtonGroup"] button[kind*="Active"] p, div[data-testid="stBu
 .pm-legend-ends { display: flex; justify-content: space-between; font-size: .75rem; color: var(--pm-muted); }
 section[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] *,
 section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] button * { color: #e6f2ea !important; }
+.pm-chip-dark { display: inline-block; color: #fff; border-radius: 999px; padding: .2rem .7rem; font-size: .78rem;
+                font-weight: 600; margin: .1rem .35rem .4rem 0; }
