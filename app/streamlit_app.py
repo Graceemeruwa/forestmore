@@ -519,12 +519,7 @@ def add_plants(m, flight, show=False):
     ov, n = plants_overlay(flight)
     if ov is None:
         return
-    info = plants_current(flight)[2]
-    name = f"Trees (yellow) and young plants (pink): {n:,}"
-    if info:
-        name += (f" ({info['carried']:,} mapped in {short(info['earlier'])}, now under canopy; "
-                 f"{info['new']:,} also seen in {short(flight)})")
-    add_overlay(m, ov, name, show=show)
+    add_overlay(m, ov, "Trees (yellow) and young plants (pink)", show=show)
 
 
 def latest_wet():
