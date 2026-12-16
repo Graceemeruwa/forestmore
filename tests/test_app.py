@@ -37,8 +37,11 @@ def test_page_runs(at, page):
 def test_overview_metrics(at):
     at.sidebar.radio[0].set_value("Overview").run()
     labels = [m.label for m in at.metric]
-    # Dec 2026: closed canopy, so the plant card counts the Nov 2022 detections still under canopy; NDVI from satellite
-    assert labels[:4] == ["Nov 2022 plants still under canopy", "Satellite NDVI", "Plantable area", "Seedlings needed"]
+    # Dec 2026: closed canopy, so the Nov 2022 plants still under canopy are carried forward; NDVI from satellite
+    assert labels[:4] == ["Trees and young plants", "Satellite NDVI", "Plantable area", "Seedlings needed"]
+    total = int(at.metric[0].value.replace(",", ""))
+    carried, seen = [int(x.split()[0].replace(",", "")) for x in at.metric[0].delta.split(" + ")]
+    assert total == carried + seen and carried > 10_000
     assert not any(l.startswith("Green cover") for l in labels)
 
 
@@ -266,7 +269,7 @@ def test_cards_follow_map_view(at):
     assert values[1] == "0.57" and values[2] == "4.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Dec 2026 (dry season)").run()
-    assert at.metric[0].label == "Nov 2022 plants still under canopy" and 0.6 <= float(at.metric[1].value) <= 0.8 and at.metric[2].value == "0.8 ha"
+    assert at.metric[0].label == "Trees and young plants" and 0.6 <= float(at.metric[1].value) <= 0.8 and at.metric[2].value == "0.8 ha"
     seg = [w for w in at.get("button_group") if w.key == "view-Overview"][0]
     seg.set_value("Slide to compare").run()
 
@@ -316,3 +319,9 @@ def test_satellite_only_site(tmp_path, monkeypatch):
     at.sidebar.radio[0].set_value("Change analysis").run()
     df = at.dataframe[0].value
     assert list(df["Year"]) == ["Dec 2022", "Dec 2024", "Dec 2026"] and set(df["Source"]) == {"Satellite"}
+
+
+def test_map_has_no_height_model_layer_and_water_follows_flight():
+    src = Path(APP).read_text()
+    assert "add_tree_tops(m" not in src                       # crowns from the height model are not a map layer
+    assert 'f"Water {short(f)}"' in src and "water_by_flight[f]" in src

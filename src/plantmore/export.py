@@ -49,11 +49,14 @@ Created: {today}
 Coordinate system: {crs} (UTM zone 31N, metres). Grid cell: {res} m.
 
 Files
-- ndvi_<YYYY-MM>.tif : Sentinel-2, 10 m. Band 1 NDVI (median of clear scenes within about 45 days of that month),
-  band 2 clear looks, band 3 share of looks with MNDWI above 0, band 4 median MNDWI (water where above -0.2)
+- vegetation_change_<from>_to_<to>.tif : drone vegetation change, 0.5 m. 1 became vegetated, 2 lost vegetation,
+  3 vegetated in both years, 0 not vegetated in either year, 4 denser, 5 thinner, 6 water, 255 outside the site
+- ndvi_<YYYY-MM>.tif : Sentinel-2, 10 m, one per dry season. Band 1 NDVI, band 2 number of clear looks,
+  band 3 share of looks that are water, band 4 median MNDWI (water where above -0.2)
 - ndvi_change_<from>_to_<to>.tif : NDVI difference (later minus earlier), 10 m
 - plantable.tif : 1 = plantable open ground (drone flight {dry})
-- plants_{dry}.csv / plants_{dry}.geojson : trees and young plants found in the drone image, latitude, longitude, crown size
+- plants_{dry}.csv / plants_{dry}.geojson : trees and young plants, latitude, longitude, crown size and the flight in
+  which each was mapped (once the canopy has closed, plants mapped earlier whose spot is still green are kept)
 - tree_crowns_height_model.csv : tree tops from the drone height model, latitude, longitude, height (m), if available
 - canopy_height_05m.tif : canopy height above the estimated ground (m), drone height model, if available
 - zones.csv : per-zone summary; boundary.geojson : site boundary
@@ -176,8 +179,9 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
         else:
             ax1 = fig.add_axes([0.06, 0.50, 0.88, 0.30])
             drone_panel(ax1, rgb, plants_xy_big, plants_xy_young, f"Drone image {info['flight_a']}", plantable)
-        fig.text(0.06, 0.455, "Trees (yellow) and young plants (pink) detected in each flight; plantable ground "
-                              f"(orange) in {info['flight_a']}.", fontsize=7.5, color="#333")
+        fig.text(0.06, 0.455, info.get("plants_note") or ("Trees (yellow) and young plants (pink) detected in each flight; "
+                                                          f"plantable ground (orange) in {info['flight_a']}."),
+                 fontsize=7.5, color="#333")
 
         ax2 = fig.add_axes([0.06, 0.07, 0.62, 0.35])
         classes = info.get("change_classes") or [(1, "Became green", "#28aa3c"), (2, "Lost green cover", "#dc3228")]

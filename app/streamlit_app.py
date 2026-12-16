@@ -164,15 +164,13 @@ def overlay(kind: str, key: tuple, _site, _array=None):
     if kind == "cover":
         out = render.cover_overlay(_site.cover[key[0]], _site.grid)
     elif kind == "water":
-        out = render.mask_overlay(_site.water, _site.grid, render.WATER)
+        out = render.mask_overlay(_array if _array is not None else _site.water, _site.grid, render.WATER)
     elif kind == "plantable":
         out = render.mask_overlay(_array, _site.grid, render.PLANTABLE)
     elif kind == "plants":
         out = render.classes_overlay(_array, _site.grid, {1: (255, 230, 0, 230), 2: (255, 79, 216, 230)})
     elif kind == "change":
         out = render.classes_overlay(_array, _site.grid, {1: render.GAIN, 2: render.LOSS})
-    elif kind == "tops":
-        out = render.classes_overlay(_array, _site.grid, {1: (0, 229, 255, 235), 2: (255, 140, 0, 235)})
     else:
         raise ValueError(kind)
     release_memory()
@@ -423,8 +421,61 @@ def plants_for(flight):
     return big, young_for(flight, big)
 
 
+def _green_in(df: pd.DataFrame, f: str) -> np.ndarray:
+    r, c = S._xy_to_rc(df[["x", "y"]].to_numpy(float), site.grid)
+    ok = (r >= 0) & (r < site.grid.shape[0]) & (c >= 0) & (c < site.grid.shape[1])
+    out = np.zeros(len(df), bool)
+    out[ok] = site.cover[f][r[ok], c[ok]] >= S.GREEN_CELL_PCT
+    return out
+
+
+SAME_PLANT_M = 1.5   # a plant seen in a later flight within 1.5 m of one mapped earlier is the same plant
+
+
+def plants_current(f):
+    """(larger trees, young plants, info) standing in flight f.
+
+    In an open canopy these are the plants detected in f. Once the canopy has closed, crowns touch and most plants
+    can no longer be picked out one by one, so the plants mapped in the latest open-canopy flight whose spot is green
+    in f are carried forward, plus any plant detected in f that is not one of them. info is None, or
+    {"earlier", "carried", "new"}."""
+    big, young = plants_for(f)
+    if not closed_canopy(f):
+        return big, young, None
+    earlier, _ = plant_xy_earlier(f)
+    if earlier is None:
+        return big, young, None
+    eb, ey = plants_for(earlier)
+    eb = None if eb is None else eb[_green_in(eb, f)].assign(seen=label(earlier))
+    ey = None if ey is None else ey[_green_in(ey, f)].assign(seen=label(earlier))
+    carried = np.vstack([d[["x", "y"]].to_numpy(float) for d in (eb, ey) if d is not None and len(d)] or
+                        [np.zeros((0, 2))])
+
+    def new_only(df):
+        """Plants seen in f that are not one carried forward: no earlier plant within the crown (at least 1.5 m)."""
+        if df is None or not len(df) or not len(carried):
+            return None if df is None else df.assign(seen=label(f))
+        from scipy.spatial import cKDTree
+
+        if "crown_w_m" in df:
+            r = (df["crown_w_m"] + df["crown_h_m"]).to_numpy(float) / 4
+        else:
+            r = df["crown_diameter_m"].to_numpy(float) / 2
+        r = np.maximum(r, SAME_PLANT_M)
+        tree = cKDTree(carried)
+        hit = np.array([bool(tree.query_ball_point(p, rr)) for p, rr in zip(df[["x", "y"]].to_numpy(float), r)])
+        return df[~hit].assign(seen=label(f))
+
+    nb, ny = new_only(big), new_only(young)
+    cat = lambda a, b: pd.concat([d for d in (a, b) if d is not None], ignore_index=True) \
+        if (a is not None or b is not None) else None   # noqa: E731
+    info = {"earlier": earlier, "carried": len(carried),
+            "new": (0 if nb is None else len(nb)) + (0 if ny is None else len(ny))}
+    return cat(eb, nb), cat(ey, ny), info
+
+
 def all_plant_xy(flight):
-    big, young = plants_for(flight)
+    big, young, _ = plants_current(flight)
     parts = [d[["x", "y"]].to_numpy() for d in (big, young) if d is not None and len(d)]
     return np.vstack(parts) if parts else np.zeros((0, 2))
 
@@ -451,7 +502,7 @@ def plantable_overlay(open_max=30, buffer_m=15, plant_gap_m=1.5):
 
 def plants_overlay(flight):
     """Larger trees (yellow) and young plants (pink) painted at crown size as one image layer."""
-    big, young = plants_for(flight)
+    big, young, _ = plants_current(flight)
     n = (0 if big is None else len(big)) + (0 if young is None else len(young))
     if n == 0:
         return None, 0
@@ -466,8 +517,14 @@ def plants_overlay(flight):
 
 def add_plants(m, flight, show=False):
     ov, n = plants_overlay(flight)
-    if ov is not None:
-        add_overlay(m, ov, f"Trees (yellow) and young plants (pink): {n:,}", show=show)
+    if ov is None:
+        return
+    info = plants_current(flight)[2]
+    name = f"Trees (yellow) and young plants (pink): {n:,}"
+    if info:
+        name += (f" ({info['carried']:,} mapped in {short(info['earlier'])}, now under canopy; "
+                 f"{info['new']:,} also seen in {short(flight)})")
+    add_overlay(m, ov, name, show=show)
 
 
 def latest_wet():
@@ -621,20 +678,6 @@ def get_tree_tops(site_key: str, cache_key: str):
     return tops, info
 
 
-def add_tree_tops(m, f):
-    if f != elevation_month():
-        return
-    t = get_tree_tops(site_key, f"{site_key}-{boundary_name}")
-    if t is None or not len(t[0]):
-        return
-    tops = t[0]
-    arr = np.zeros(site.grid.shape, "uint8")
-    for code, sel in ((2, tops["older"]), (1, ~tops["older"])):
-        S.disks(tops.loc[sel, ["x", "y"]].to_numpy(), np.full(int(sel.sum()), 0.75), site.grid, arr, code)
-    add_overlay(m, overlay("tops", (site_key, boundary_name, f), site, arr),
-                f"Tree crowns 2 m+ from the height model: {len(tops):,} (cyan new since 2020, orange older)", show=False)
-
-
 def inventory_table():
     p = ROOT / "sites" / site_key / "inventory_summary.csv"
     return pd.read_csv(p) if p.exists() else None
@@ -711,7 +754,9 @@ def closed_canopy(f) -> bool:
 def plant_xy_earlier(f):
     """The latest earlier flight with plant counts in an open canopy, and its plant positions."""
     for e in sorted([x for x in flights if x < f and S.season(x) == S.season(f)], reverse=True):
-        xy = all_plant_xy(e)
+        b, y = plants_for(e)
+        xy = np.vstack([d[["x", "y"]].to_numpy(float) for d in (b, y) if d is not None and len(d)] or
+                       [np.zeros((0, 2))])
         if len(xy) and not closed_canopy(e):
             return e, xy
     return None, np.zeros((0, 2))
@@ -728,18 +773,19 @@ def under_canopy(xy, f) -> int:
 
 
 def plant_card(col, f):
-    big, young = plants_for(f)
+    big, young, info = plants_current(f)
     n_big = None if big is None else len(big)
     n_young = None if young is None else len(young)
     total = None if n_big is None and n_young is None else (n_big or 0) + (n_young or 0)
-    earlier, xy = plant_xy_earlier(f)
-    if closed_canopy(f) and earlier is not None:
-        n = under_canopy(xy, f)
-        col.metric(f"{label(earlier).split(' (')[0]} plants still under canopy", f"{n:,}",
-                   f"{100 * n / len(xy):.0f}% of {len(xy):,}", delta_color="off",
-                   help=f"The canopy has closed in {label(f)} ({S.site_summary(site, f)['green_cover_pct_of_land']:.0f}% of "
-                        f"the land is green), so crowns touch and cannot be counted one by one. This counts the trees "
-                        f"and young plants mapped in {label(earlier)} whose spot is green in {label(f)}.")
+    if info:
+        col.metric("Trees and young plants", f"{total:,}",
+                   f"{info['carried']:,} from {short(info['earlier'])} + {info['new']:,} also seen in {short(f)}",
+                   delta_color="off",
+                   help=f"The canopy has closed in {label(f)}, so crowns touch and most plants cannot be picked out "
+                        f"one by one. The count is the {info['carried']:,} trees and young plants mapped in "
+                        f"{label(info['earlier'])} whose spot is still green, plus {info['new']:,} trees and plants picked "
+                        f"out in {label(f)} that were not mapped in {short(info['earlier'])} (mostly trees in groups "
+                        f"that could not be separated then).")
         return
     col.metric("Trees and young plants", "pending" if total is None else f"{total:,}",
                help=f"From the {label(f)} flight: {n_big or 0:,} larger trees + {n_young or 0:,} young "
@@ -855,9 +901,9 @@ def map_tabs():
     if n is not None:
         add_overlay(m, ndvi_overlay(("ndvi", f, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {short(f)}",
                     show=False, opacity=0.8)
-    add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
+    add_overlay(m, overlay("water", (site_key, boundary_name, f), site, site.water_by_flight[f] & site.inside),
+                f"Water {short(f)}", show=False)
     add_plants(m, f)
-    add_tree_tops(m, f)
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"map-{view}-{page}")
     st.markdown('<p class="pm-note">Tap the layers icon (top right of the map) to switch layers.</p>',
@@ -914,11 +960,11 @@ def page_map():
     if n is not None:
         add_overlay(m, ndvi_overlay(("ndvi", f, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {short(f)}",
                     show=False, opacity=0.8)
-    add_overlay(m, overlay("water", (site_key, boundary_name), site), "Water", show=False)
+    add_overlay(m, overlay("water", (site_key, boundary_name, f), site, site.water_by_flight[f] & site.inside),
+                f"Water {short(f)}", show=False)
     add_overlay(m, overlay("plantable", (site_key, boundary_name, dry, 30, 15, 1.5, min_score), site, plant),
                 f"Plantable ground {short(dry)}", show=False)
     add_plants(m, f)
-    add_tree_tops(m, f)
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"map-full-{f}", height=640)
     st.caption("Use the layer list (top right) to switch layers on and off.")
@@ -1098,7 +1144,9 @@ def change_metrics(df: pd.DataFrame, help_for):
 
 
 def show_change_table(df: pd.DataFrame):
-    st.dataframe(df.astype({CHANGE_COL: object}).fillna("-"), hide_index=True, use_container_width=True)
+    show = df.copy()
+    show[CHANGE_COL] = [("-" if pd.isna(v) else f"{v:+.1f}") for v in df[CHANGE_COL]]
+    st.dataframe(show, hide_index=True, use_container_width=True)
 
 
 def page_change():
@@ -1135,6 +1183,8 @@ def page_change():
         views[f"Vegetation {short(mid)} to {short(hi)} (satellite)"] = ("sat", mid, hi)
     for a, b in ndvi_pairs(months):
         views[f"NDVI {short(a)} to {short(b)}"] = ("ndvi", a, b)
+    if lo == hi:
+        st.info("Choose two different flights in the sidebar (Flight and Compare with) to see the change.")
     if views:
         names = list(views)
         view = st.segmented_control("Change map", names, default=names[0], key="change-view",
@@ -1312,18 +1362,20 @@ def ndvi_explorer(key: str):
 
 
 def plants_table(flight) -> pd.DataFrame:
-    big, young = plants_for(flight)
+    big, young, _ = plants_current(flight)
     parts = []
     if big is not None and len(big):
-        parts.append(pd.DataFrame({"Type": "Larger tree", "Latitude": big["lat"], "Longitude": big["lon"],
+        parts.append(pd.DataFrame({"Type": "Larger tree", "Mapped in": big.get("seen", label(flight)),
+                                   "Latitude": big["lat"], "Longitude": big["lon"],
                                    "Crown across, east-west (m)": big["crown_w_m"],
                                    "Crown across, north-south (m)": big["crown_h_m"], "Confidence": big["score"]}))
     if young is not None and len(young):
-        parts.append(pd.DataFrame({"Type": "Young tree or seedling", "Latitude": young["lat"], "Longitude": young["lon"],
+        parts.append(pd.DataFrame({"Type": "Young tree or seedling", "Mapped in": young.get("seen", label(flight)),
+                                   "Latitude": young["lat"], "Longitude": young["lon"],
                                    "Crown across, east-west (m)": young["crown_diameter_m"],
                                    "Crown across, north-south (m)": young["crown_diameter_m"], "Confidence": np.nan}))
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(
-        columns=["Type", "Latitude", "Longitude", "Crown across, east-west (m)", "Crown across, north-south (m)", "Confidence"])
+        columns=["Type", "Mapped in", "Latitude", "Longitude", "Crown across, east-west (m)", "Crown across, north-south (m)", "Confidence"])
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
@@ -1388,12 +1440,9 @@ def zones_now() -> pd.DataFrame:
 def kpi_values():
     plant_ha = float(plantable_now().sum() * site.grid.cell_ha)
     seed = planner.seedlings_needed(plant_ha, 3.0, "square", REPLACEMENTS)["total"]
-    big, young = plants_for(dry_flight)
+    big, young, _ = plants_current(dry_flight)
     total = (0 if big is None else len(big)) + (0 if young is None else len(young))
     first = ("Trees and young plants", f"{total:,}")
-    earlier, xy = plant_xy_earlier(dry_flight)
-    if closed_canopy(dry_flight) and earlier is not None:
-        first = (f"{label(earlier).split(' (')[0]} plants under canopy", f"{under_canopy(xy, dry_flight):,}")
     nd = mean_ndvi(flight_a)
     return [first, ("Satellite NDVI", "-" if nd is None else f"{nd:.2f}"),
             ("Plantable area", f"{plant_ha:.1f} ha"), ("Seedlings (3 x 3 m + 15%)", f"{seed:,}")]
@@ -1417,6 +1466,12 @@ def build_package() -> bytes:
         a, b = get_ndvi(site_key, months[0], f"{site_key}-{boundary_name}"), get_ndvi(site_key, months[-1], f"{site_key}-{boundary_name}")
         files[f"ndvi_change_{months[0]}_to_{months[-1]}.tif"] = E.geotiff_bytes(
             (b[0] - a[0]).astype("float32"), b[1].transform, b[1].crs, None, ["NDVI change"])
+    lo, hi = sorted([flight_a, flight_b])
+    if lo != hi:
+        cls = drone_change((site_key, boundary_name, lo, hi), site, lo, hi).copy()
+        cls[site.inside & site.water] = WATER_CLASS
+        files[f"vegetation_change_{lo}_to_{hi}.tif"] = E.geotiff_bytes(cls, g.transform, g.crs, 255,
+                                                                        ["vegetation change class"])
     el = RESULTS / site_key / "elevation"
     if (el / "tree_tops.csv").exists():
         files["tree_crowns_height_model.csv"] = (el / "tree_tops.csv").read_bytes()
@@ -1448,7 +1503,12 @@ def build_bulletin() -> bytes:
 
     rgb = S.read_on_grid(RESULTS / site_key / flight_a / "rgb_display.tif", site.grid, bands=[1, 2, 3])
     rgb[:, ~site.inside] = np.nan
-    big, young = plants_for(flight_a)
+    big, young, pinfo = plants_current(flight_a)
+    plants_note = None
+    if pinfo:
+        plants_note = (f"Trees (yellow) and young plants (pink). {short(flight_a)}: the {pinfo['carried']:,} plants mapped in "
+                       f"{short(pinfo['earlier'])} that are still under canopy, plus {pinfo['new']:,} also seen in "
+                       f"{short(flight_a)}. Plantable ground in orange.")
     before = None
     if flight_b != flight_a:
         rgb_b = S.read_on_grid(RESULTS / site_key / flight_b / "rgb_display.tif", site.grid, bands=[1, 2, 3])
@@ -1470,6 +1530,7 @@ def build_bulletin() -> bytes:
             "dry_flight": label(dry_flight), "kpis": kpi_values(),
             "change_title": f"Vegetation change, {short(lo)} to {short(hi)} (drone)",
             "change_classes": [(k, name, "#%02x%02x%02x" % col[:3]) for k, name, col in ALL_CLASSES],
+            "plants_note": plants_note,
             "notes": [f"Tree and seedling counts from {label(dry_flight)}; uncalibrated until checked in field plots.",
                       f"Plantable ground: under {OPEN_MAX_PCT}% green, {WATER_BUFFER_M} m from water, 1.5 m from "
                       "detected plants; roads and paths not removed.",
@@ -1679,18 +1740,22 @@ def page_about():
 
 - **Vegetation (NDVI)**: from Sentinel-2 satellite images (10 m), which carry a near-infrared band. NDVI =
   (near-infrared - red) / (near-infrared + red); about 0 for bare ground, about 0.8 for dense green leaves. Each
-  map is the median of the clear scenes within about 45 days of the month shown. The drone's ordinary colour
-  camera has no near-infrared band, so vegetation figures come from the satellite.
-- **Water**: from the satellite, for each date: 10 m pixels whose median MNDWI (green and shortwave-infrared
-  bands) is above -0.2.
+  map is a dry-season picture of the site. The drone's ordinary colour camera has no near-infrared band, so
+  vegetation figures come from the satellite.
+- **Water**: areas in hectares come from the satellite for each date (green and shortwave-infrared bands). The
+  water layer on the drone map shows the open water seen in that flight's own image.
 - **Larger trees**: crowns found with DeepForest, a pre-trained deep-learning crown detector, on 10 cm images.
   Each has a confidence score (0-1) for how sure the detector is.
 - **Young trees and seedlings**: small, round, strongly green crowns (about 0.45-2.3 m across) found on the
   full-detail 3 cm image. Both counts are reliable in dry-season flights and uncalibrated until checked
   against hand counts. Crown size is width seen from above, not height.
+- **Plants once the canopy has closed** (Dec 2026): crowns touch, so most plants can no longer be picked out
+  one by one. The plants mapped in Nov 2022 whose spot is still green are carried forward, plus the trees and
+  plants picked out in Dec 2026 that were not mapped in Nov 2022.
 - **Change**: from the drone images. The share of green pixels is averaged over about 5 m; a place is vegetated
   when that share is 50% or more. Became vegetated / lost vegetation compare the two flights; denser or thinner
-  means vegetated in both with the share up or down by 25 points or more. The year between the flights (Dec 2024)
+  means vegetated in both with the share up or down by 25 points or more; the rest of the site is shown as
+  vegetated in both years, not vegetated in either year, or water. The year between the flights (Dec 2024)
   comes from the satellite: vegetated where NDVI is at or above the level that reproduces the drone's vegetated
   area at the two flights.
 - **Plantable ground**: open ground in a dry-season flight (when grass is brown), away from water and from every
@@ -1699,7 +1764,8 @@ def page_about():
   10,000 / (0.866 x s²); plus an allowance for replacing seedlings that die.
 - **Vegetation indices**: one Sentinel-2 NDVI map per dry season (mid-December), every year from 2022, added
   automatically. Using the same season each year keeps the rains out of the comparison.
-- **Tree crowns and heights**: from the drone survey's surface model (DEM). Ground level is estimated from the
+- **Tree crowns and heights** (Trees and species page): from the drone survey's surface model (DEM). These
+  are counted separately from the detected plants on the maps, as a check on tree height. Ground level is estimated from the
   lowest visible points (lowest point per 5 m block, lowest block within 15 m, smoothed over 5 m); tree tops are
   high points at least 2 m above it and 1.5 m apart. Crowns that have grown together can show as one.
 - **Tree height before planting**: the Meta and World Resources Institute 1 m canopy height map. Over this site
@@ -1720,8 +1786,10 @@ the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is gre
     references_block()
     if site is None:
         return
-    rows = pd.DataFrame([site.summaries[f] for f in flights])
-    rows = rows[[c for c in rows.columns if "green" not in c and "exg" not in c]]   # vegetation figures are NDVI
+    rows = pd.DataFrame([{"Flight": label(f),
+                          "Image detail (cm)": round(100 * site.summaries[f].get("source_resolution_m", np.nan), 1),
+                          "Area covered (ha)": round(site.summaries[f].get("mapped_area_ha", np.nan), 1)}
+                         for f in flights])
     st.markdown("**Drone flights used**")
     st.dataframe(rows, hide_index=True, use_container_width=True)
 
