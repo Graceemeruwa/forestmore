@@ -924,10 +924,22 @@ def page_map():
     st.caption("Use the layer list (top right) to switch layers on and off.")
 
 
-CHANGE_CLASSES = [(S.BECAME_VEG, "Became vegetated", (40, 170, 60, 220)),
-                  (S.DENSER, "Denser vegetation", (150, 215, 90, 220)),
-                  (S.LOST_VEG, "Lost vegetation", (220, 50, 40, 220)),
-                  (S.THINNER, "Thinner vegetation", (240, 150, 50, 220))]
+WATER_CLASS = 6    # display only: open water on the change maps
+CHANGE_CLASSES = [(S.BECAME_VEG, "Became vegetated", (40, 170, 60, 230)),
+                  (S.DENSER, "Denser vegetation", (160, 220, 90, 230)),
+                  (S.LOST_VEG, "Lost vegetation", (220, 50, 40, 230)),
+                  (S.THINNER, "Thinner vegetation", (240, 150, 50, 230))]
+OTHER_CLASSES = [(S.STABLE_VEG, "Vegetated in both years", (95, 125, 85, 230)),
+                 (S.NO_VEG, "Not vegetated in either year", (225, 205, 160, 230)),
+                 (WATER_CLASS, "Water", (52, 120, 200, 235))]
+ALL_CLASSES = CHANGE_CLASSES + OTHER_CLASSES
+
+
+def class_legend(present):
+    """Chips for every class shown on the map, in a fixed order."""
+    st.markdown("".join(f'<span class="pm-chip-dark" style="background:rgba{col[:3] + (0.95,)};'
+                        f'{"color:#222;" if k == S.NO_VEG else ""}">{name}</span>'
+                        for k, name, col in ALL_CLASSES if k in present), unsafe_allow_html=True)
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
@@ -939,7 +951,14 @@ def drone_change(key: tuple, _site, fa: str, fb: str):
 
 @st.cache_data(show_spinner=False, max_entries=8)
 def drone_change_overlay(key: tuple, _site, _cls):
-    return render.classes_overlay(_cls, _site.grid, {k: c for k, _, c in CHANGE_CLASSES})
+    return render.classes_overlay(_cls, _site.grid, {k: c for k, _, c in ALL_CLASSES})
+
+
+def drone_change_display(cls):
+    """Every cell inside the site gets a colour: the change classes, unchanged classes and water."""
+    d = np.array(cls, copy=True)
+    d[site.inside & site.water] = WATER_CLASS
+    return render.fill_classes(d, site.inside, S.NODATA)
 
 
 def drone_change_block(key: str, height: int = 520):
@@ -953,13 +972,12 @@ def drone_change_block(key: str, height: int = 520):
     for col, (k, name, _) in zip(c, CHANGE_CLASSES):
         col.metric(name, f"{(cls == k).sum() * site.grid.cell_ha:.1f} ha")
     m = base_map(site, height)
-    add_overlay(m, get_rgb_overlay(site_key, hi, site, f"{site_key}-{hi}-{boundary_name}"), f"Drone image {short(hi)}")
-    add_overlay(m, drone_change_overlay((site_key, boundary_name, lo, hi), site, cls),
-                f"Vegetation change {short(lo)} to {short(hi)}", opacity=0.85)
+    shown = drone_change_display(cls)
+    add_overlay(m, drone_change_overlay((site_key, boundary_name, lo, hi, "all"), site, shown),
+                f"Vegetation change {short(lo)} to {short(hi)}", opacity=0.9)
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"chg-{key}-{lo}-{hi}", height=height)
-    st.markdown("".join(f'<span class="pm-chip-dark" style="background:rgba{col[:3] + (0.9,)}">{name}</span>'
-                        for _, name, col in CHANGE_CLASSES), unsafe_allow_html=True)
+    class_legend(set(np.unique(shown)))
     st.caption(f"From the drone images of {label(lo)} and {label(hi)}. A place counts as vegetated when at least half "
                f"of it is green, averaged over about 5 m; denser or thinner means vegetated in both years with the "
                f"green share up or down by {S.DENSER_STEP_PCT} points or more.")
@@ -1009,7 +1027,8 @@ def ndvi_change_view(a: str, b: str, key: str, height: int = 460):
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"ndvi-chg-{key}-{a}-{b}", height=height)
     legend_bar(render.CHANGE_RAMP, "-0.3 (less green)", "+0.3 (greener)", "NDVI change")
-    st.caption("Sentinel-2, 10 m pixels, dry season each year; water removed.")
+    class_legend({WATER_CLASS})
+    st.caption("Sentinel-2, 10 m pixels, dry season each year.")
 
 
 def sat_veg_change_view(a: str, b: str, t: float, key: str, height: int = 460):
@@ -1030,14 +1049,16 @@ def sat_veg_change_view(a: str, b: str, t: float, key: str, height: int = 460):
     cc = st.columns(2)
     cc[0].metric("Became vegetated", f"{(cls == S.BECAME_VEG).sum() * px:.1f} ha")
     cc[1].metric("Lost vegetation", f"{(cls == S.LOST_VEG).sum() * px:.1f} ha")
+    inside = ~np.isnan(_inside_native(g))
+    shown = cls.copy()
+    shown[(na[3] | nb[3]) & inside] = WATER_CLASS
+    shown = render.fill_classes(shown, inside, S.NODATA, max_px=3)
     m = base_map(site, height)
-    add_overlay(m, render.classes_overlay(cls, g, {k: col for k, _, col in CHANGE_CLASSES}),
-                f"Vegetation change {short(a)} to {short(b)} (satellite)", opacity=0.85)
-    add_sat_water(m, na[3] | nb[3], g)
+    add_overlay(m, render.classes_overlay(shown, g, {k: col for k, _, col in ALL_CLASSES}),
+                f"Vegetation change {short(a)} to {short(b)} (satellite)", opacity=0.9)
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"satchg-{key}-{a}-{b}", height=height)
-    st.markdown("".join(f'<span class="pm-chip-dark" style="background:rgba{col[:3] + (0.9,)}">{name}</span>'
-                        for k, name, col in CHANGE_CLASSES if k in (S.BECAME_VEG, S.LOST_VEG)), unsafe_allow_html=True)
+    class_legend(set(np.unique(shown)))
     st.caption(f"Sentinel-2, 10 m pixels: vegetated where NDVI is {t:.2f} or more.")
 
 
@@ -1444,13 +1465,11 @@ def build_bulletin() -> bytes:
     ch = np.full(site.grid.shape, 255, "uint8")
     if lo != hi:
         cls = drone_change((site_key, boundary_name, lo, hi), site, lo, hi)
-        ch = np.where(cls == S.NODATA, 255, 0).astype("uint8")
-        ch[np.isin(cls, [S.BECAME_VEG, S.DENSER])] = 1
-        ch[np.isin(cls, [S.LOST_VEG, S.THINNER])] = 2
+        ch = drone_change_display(cls)
     info = {"site": site_title(site_key), "flight_a": label(flight_a), "flight_b": label(flight_b),
             "dry_flight": label(dry_flight), "kpis": kpi_values(),
             "change_title": f"Vegetation change, {short(lo)} to {short(hi)} (drone)",
-            "change_legend": ("Became vegetated or denser", "Lost or thinner vegetation"),
+            "change_classes": [(k, name, "#%02x%02x%02x" % col[:3]) for k, name, col in ALL_CLASSES],
             "notes": [f"Tree and seedling counts from {label(dry_flight)}; uncalibrated until checked in field plots.",
                       f"Plantable ground: under {OPEN_MAX_PCT}% green, {WATER_BUFFER_M} m from water, 1.5 m from "
                       "detected plants; roads and paths not removed.",

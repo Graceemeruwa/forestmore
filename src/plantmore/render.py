@@ -148,3 +148,19 @@ def fill_gaps(arr, inside, max_px: int = 2):
     fill = gap & (dist <= max_px)
     a[fill] = a[iy[fill], ix[fill]]
     return a
+
+
+def fill_classes(cls, inside, nodata: int = 255, max_px: int = 10):
+    """For display: give empty cells inside the site the class of the nearest classified cell, up to `max_px`
+    cells away, so the map has no holes. Areas are computed before this."""
+    import numpy as np
+    from scipy.ndimage import distance_transform_edt
+
+    c = np.array(cls, copy=True)
+    gap = (c == nodata) & inside
+    if not gap.any() or (c != nodata).sum() == 0:
+        return c
+    dist, (iy, ix) = distance_transform_edt(c == nodata, return_indices=True)
+    fill = gap & (dist <= max_px)
+    c[fill] = c[iy[fill], ix[fill]]
+    return c

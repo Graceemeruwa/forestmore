@@ -180,12 +180,19 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
                               f"(orange) in {info['flight_a']}.", fontsize=7.5, color="#333")
 
         ax2 = fig.add_axes([0.06, 0.07, 0.62, 0.35])
-        ax2.imshow(_rgb_image(rgb).mean(axis=2), extent=ext, cmap="gray", vmin=0, vmax=255, alpha=0.55)
-        ch = np.ma.masked_where(~np.isin(change, [1, 2]), change)
-        ax2.imshow(ch, extent=ext, cmap=ListedColormap(["#28aa3c", "#dc3228"]), vmin=1, vmax=2, interpolation="nearest")
-        gain, loss = info.get("change_legend", ("Became green", "Lost green cover"))
-        ax2.legend(handles=[Patch(color="#28aa3c", label=gain), Patch(color="#dc3228", label=loss)],
-                   loc="upper left", bbox_to_anchor=(1.03, 1.0), fontsize=7.5, frameon=False)
+        classes = info.get("change_classes") or [(1, "Became green", "#28aa3c"), (2, "Lost green cover", "#dc3228")]
+        img = np.ones(change.shape + (4,), "float32")
+        img[..., 3] = 0
+        from matplotlib.colors import to_rgba
+
+        present = []
+        for code, name, colour in classes:
+            sel = change == code
+            if sel.any():
+                img[sel] = to_rgba(colour)
+                present.append(Patch(color=colour, label=name))
+        ax2.imshow(img, extent=ext, interpolation="nearest")
+        ax2.legend(handles=present, loc="upper left", bbox_to_anchor=(1.03, 1.0), fontsize=7.5, frameon=False)
         ax2.set_title(info.get("change_title", f"Change in green cover, {info['flight_b']} to {info['flight_a']}"),
                       fontsize=8.5, loc="left")
         frame_axes(ax2, grid, coordinates=False)
