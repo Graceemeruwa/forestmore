@@ -74,7 +74,7 @@ def load_boundary(path: str | Path, target_crs: str | None = None):
     else:
         sources = [str(path)]
 
-    layers, crs_missing = [], False
+    layers, crs_missing, n_shapes = [], False, 0
     for src in sources:
         try:
             names = [r[0] for r in pyogrio.list_layers(src)]
@@ -82,6 +82,7 @@ def load_boundary(path: str | Path, target_crs: str | None = None):
             names = [None]
         for lyr in names:
             g = gpd.read_file(src, layer=lyr) if lyr is not None else gpd.read_file(src)
+            n_shapes += int(g.geometry.notna().sum())
             if g.empty:
                 continue
             if g.crs is None:
@@ -94,6 +95,9 @@ def load_boundary(path: str | Path, target_crs: str | None = None):
             if not g.empty:
                 layers.append(g.to_crs(4326))
     if not layers:
+        if n_shapes == 0:
+            raise ValueError("the file has no shapes in it (0 features): export it again with the site's polygon "
+                             "selected or included")
         if crs_missing:
             raise ValueError("boundary has no coordinate system: include the .prj file in the zip")
         raise ValueError("no area found in the file: it needs a polygon, or a closed outline of the site")
