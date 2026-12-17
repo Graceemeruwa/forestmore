@@ -11,8 +11,8 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
-PAGES = ["Overview", "Map", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Vegetation indices", "Downloads", "Add a site", "About and methods"]
+PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
+         "Planting planner", "Downloads", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -42,7 +42,7 @@ def test_overview_metrics(at):
     total = int(at.metric[0].value.replace(",", ""))
     carried, seen = [int(x.split()[0].replace(",", "")) for x in at.metric[0].delta.split(" + ")]
     assert total == carried + seen and carried > 10_000
-    assert not any(l.startswith("Green cover") for l in labels)
+    assert labels[4] == "Green cover"   # drone green cover card (greenness score is in About)
 
 
 def test_cards_follow_selected_flight(at):
@@ -131,7 +131,6 @@ def test_satellite_seasonal_table(at):
     if not (RESULTS / "s2_ndvi.csv").exists():
         pytest.skip("no satellite series")
     assert not at.exception
-    assert not any("green cover" in m.label.lower() for m in at.metric)   # vegetation figures are satellite NDVI
     # no clear-scene or monthly-median series on the page (kept in the methods)
     assert not any("Clear scene" in str(c.proto) or "Monthly median" in str(c.proto) for c in at.get("plotly_chart"))
 
@@ -187,15 +186,15 @@ def test_change_page_three_rows(at):
     seg.set_value("NDVI Nov 2022 to Dec 2026").run()
     assert not at.exception and "Greener" in [m.label for m in at.metric]
     seg.set_value("Vegetation Nov 2022 to Dec 2024 (satellite)").run()
-    assert not at.exception and "Became vegetated" in [m.label for m in at.metric]
+    assert not at.exception and "New vegetation" in [m.label for m in at.metric]
     seg.set_value("Vegetation Nov 2022 to Dec 2026 (drone)").run()
     labels = [m.label for m in at.metric]
-    assert labels[:3] == ["Vegetated Nov 2022", "Vegetated Dec 2024", "Vegetated Dec 2026"]
-    assert labels[3:7] == ["Became vegetated", "Denser vegetation", "Lost vegetation", "Thinner vegetation"]
+    assert labels[:3] == ["Vegetation Nov 2022", "Vegetation Dec 2024", "Vegetation Dec 2026"]
+    assert labels[3:7] == ["New vegetation", "Denser vegetation", "Lost vegetation", "Thinner vegetation"]
     df = at.dataframe[0].value
     assert list(df["Year"]) == ["Nov 2022", "Dec 2024", "Dec 2026"]
     assert list(df["Source"]) == ["Drone", "Satellite", "Drone"]
-    v = list(df["Vegetated (ha)"])
+    v = list(df["Vegetation (ha)"])
     assert v[0] < v[1] < v[2]
     w = list(df["Water (ha, satellite)"])
     assert w[0] > w[2] > 0
@@ -208,7 +207,7 @@ def test_trees_and_species_page(at):
     labels = [m.label for m in at.metric]
     assert labels[:4] == ["Tree crowns 2 m+", "New since 2020", "Median height (new)", "Tallest"]
     sp = at.dataframe[0].value
-    assert "Terminalia ivorensis" in set(sp["Species"]) and "Estimated new crowns, Dec 2026" in sp.columns
+    assert "Terminalia ivorensis" in set(sp["Species"]) and "Estimated crowns" in sp.columns
 
 
 def test_map_page_switches_flight(at):
@@ -307,10 +306,10 @@ def test_satellite_only_site(tmp_path, monkeypatch):
     at = AppTest.from_file(APP, default_timeout=180)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
-    assert at.sidebar.radio[0].options == ["Overview", "Change analysis", "Vegetation indices", "Add a site",
+    assert at.sidebar.radio[0].options == ["Overview", "Vegetation indices", "Change analysis", "Add a site",
                                            "About and methods"]
     labels = [m.label for m in at.metric]
-    assert labels[:4] == ["Satellite NDVI Dec 2026", "Vegetated Dec 2026", "Share vegetated Dec 2026",
+    assert labels[:4] == ["Satellite NDVI Dec 2026", "Vegetation Dec 2026", "Vegetation share Dec 2026",
                           "Water Dec 2026"], labels
     for page in at.sidebar.radio[0].options:
         at.sidebar.radio[0].set_value(page).run()

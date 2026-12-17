@@ -71,9 +71,9 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         }
-SAT_PAGES = ["Overview", "Change analysis", "Vegetation indices", "Add a site", "About and methods"]
-PAGES = ["Overview", "Map", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Vegetation indices", "Downloads", "Add a site", "About and methods"]
+SAT_PAGES = ["Overview", "Vegetation indices", "Change analysis", "Add a site", "About and methods"]
+PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
+         "Planting planner", "Downloads", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
@@ -355,7 +355,7 @@ if SAT_ONLY:
             st.success("Using your boundary")
     _sat = sorted(p.parent.name for p in (RESULTS / site_key / "satellite").glob("*/s2_ndvi.tif"))
     _span = f"{short(_sat[0])} to {short(_sat[-1])}" if _sat else "maps being made"
-    st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · Geospatial Forest Monitoring</div>'
+    st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest: <span class="pm-kicker-sub">Geospatial Forest Monitoring</span></div>'
                 f'<div class="pm-title">{site_title(site_key)}</div>'
                 f'<div class="pm-sub">Satellite monitoring (Sentinel-2), one map per dry season</div></div>'
                 f'<div class="pm-chips"><span class="pm-chip">{sat_area_ha():.1f} ha</span>'
@@ -387,7 +387,7 @@ else:
     summ_a = S.site_summary(site, flight_a)
 
     _span = f"{label(flights[0]).split(' (')[0]} to {label(flights[-1]).split(' (')[0]}" if len(flights) > 1 else label(flights[0])
-    st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest · Geospatial Forest Monitoring</div>'
+    st.markdown(f'<div class="pm-hero"><div><div class="pm-kicker">GeoForest: <span class="pm-kicker-sub">Geospatial Forest Monitoring</span></div>'
                 f'<div class="pm-title">{site_title(site_key)}</div>'
                 f'<div class="pm-sub">Showing {label(flight_a)}, compared with {label(flight_b)}</div></div>'
                 f'<div class="pm-chips"><span class="pm-chip">{summ_a["boundary_ha"]} ha</span>'
@@ -691,17 +691,11 @@ def page_trees():
     land_ha = S.site_summary(site, f)["land_ha"]
     c = st.columns(4)
     c[0].metric("Tree crowns 2 m+", f"{len(tops):,}",
-                help="Tree tops in the drone height model: high points at least 2 m above the ground estimate and "
-                     "1.5 m apart. Where crowns have grown together, several trees can show as one crown.")
-    c[1].metric("New since 2020", f"{len(new):,}", help="Crowns where the 2020 satellite height map showed no canopy "
-                "of 5 m or more: mostly the rehabilitation planting.")
+                help="Tree tops at least 2 m tall in the drone height model.")
+    c[1].metric("New since 2020", f"{len(new):,}", help="Mostly the rehabilitation planting.")
     c[2].metric("Median height (new)", f"{new['height_m'].median():.1f} m" if len(new) else "-",
-                help="Median height of the crowns that are new since 2020.")
+                help="Of the crowns new since 2020.")
     c[3].metric("Tallest", f"{tops['height_m'].max():.0f} m")
-    st.markdown(f'<p class="pm-note">{len(tops) / land_ha:.0f} crowns per hectare of land. Older crowns '
-                f'({len(old):,}) stand where the 2020 canopy was already 5 m or taller: mostly trees along the '
-                'streams and banks that were there before planting.</p>', unsafe_allow_html=True)
-
     fig = go.Figure()
     bins = dict(start=2, end=30, size=1)
     fig.add_trace(go.Histogram(x=new["height_m"], name="New since 2020", xbins=bins, marker_color="#1f9fb4"))
@@ -717,24 +711,22 @@ def page_trees():
         n_new = len(new)
         tab = pd.DataFrame({
             "Species": inv["species"],
-            "Share of sample": inv["share_pct"].map(lambda v: f"{v:.1f}%"),
+            "Sample share (%)": inv["share_pct"],
             "Trees sampled": inv["trees_sampled"],
-            "Mean height, measured (m)": inv["height_mean_m"],
-            "Tallest, measured (m)": inv["height_max_m"],
-            "Mean stem diameter (cm)": inv["dbh_mean_cm"],
-            "Mean crown width (m)": inv["crown_mean_m"],
-            f"Estimated new crowns, {short(f)}": (inv["share_pct"] / 100 * n_new).round().astype(int),
+            "Height (m)": inv["height_mean_m"],
+            "Tallest (m)": inv["height_max_m"],
+            "Stem diameter (cm)": inv["dbh_mean_cm"],
+            "Crown width (m)": inv["crown_mean_m"],
+            "Estimated crowns": (inv["share_pct"] / 100 * n_new).round().astype(int),
         })
-        st.dataframe(tab, hide_index=True, use_container_width=True)
-        inv_h = float((inv["height_mean_m"] * inv["trees_sampled"]).sum() / inv["trees_sampled"].sum())
-        st.caption(f"Species, measured heights, stem diameters and crown widths are from the field inventory sample "
-                   f"({int(inv['trees_sampled'].sum()):,} trees). Estimated crowns per species = new crowns from the "
-                   f"height model x the species' share of the sample, assuming the sample is representative. Check: "
-                   f"the height model's new crowns have a mean height of {new['height_m'].mean():.1f} m and the "
-                   f"sample's trees a mean of {inv_h:.1f} m.")
-    st.info("Heights are measured from a ground level estimated from the lowest visible points of the drone "
-            "surface model (the drone survey's bare-ground model, a DTM, would replace it). Each crown is placed with "
-            "latitude and longitude in Downloads.")
+        num = st.column_config.NumberColumn
+        st.dataframe(tab, hide_index=True, use_container_width=True, column_config={
+            "Species": st.column_config.TextColumn(width="medium"),
+            "Sample share (%)": num(format="%.1f"), "Trees sampled": num(format="%d"),
+            "Height (m)": num(format="%.1f"), "Tallest (m)": num(format="%.1f"),
+            "Stem diameter (cm)": num(format="%.1f"), "Crown width (m)": num(format="%.1f"),
+            "Estimated crowns": num(format="%d")})
+        st.caption("Field inventory sample; mean values. See About and methods for how this table is made.")
 
 
 # ------------------------------------------------------------------ pages
@@ -807,8 +799,13 @@ def kpis(f=None):
     if f != flight_a:
         st.markdown(f'<p class="pm-note">Figures below are for <b>{label(f)}</b>, the flight shown in the map.</p>',
                     unsafe_allow_html=True)
-    c = st.columns(4)
+    c = st.columns(5)
     plant_card(c[0], dry)
+    gc, gc_o = (S.site_summary(site, x)["green_cover_pct_of_land"] for x in (f, other))
+    c[4].metric("Green cover", "-" if gc is None else f"{gc:.0f}%",
+                f"{gc - gc_o:+.0f} points since {short(other)}" if other < f and gc is not None and gc_o is not None
+                else None,
+                help=f"Share of the site's land that is green in the {short(f)} drone image (trees, shrubs and grass).")
     nd, nd_o = mean_ndvi(f), mean_ndvi(other)
     c[1].metric("Satellite NDVI", "-" if nd is None else f"{nd:.2f}",
                 f"{nd - nd_o:+.2f} since {short(other)}" if other < f and nd is not None and nd_o is not None else None,
@@ -917,16 +914,18 @@ def cover_donut(f=None):
     a = n[0][np.isfinite(n[0])]
     px_ha = n[1].res ** 2 / 10_000
     water = float(sat_water_ha(f) or 0.0)
-    df = pd.DataFrame({"class": [f"Dense vegetation (NDVI {NDVI_DENSE}+)", f"Moderate ({NDVI_MODERATE}-{NDVI_DENSE})",
-                                 f"Sparse or bare (under {NDVI_MODERATE})", "Water"],
+    df = pd.DataFrame({"class": [f"Dense ({NDVI_DENSE}+)", f"Moderate ({NDVI_MODERATE}-{NDVI_DENSE})",
+                                 f"Sparse/bare (<{NDVI_MODERATE})", "Water"],
                        "ha": [float((a >= NDVI_DENSE).sum() * px_ha),
                               float(((a >= NDVI_MODERATE) & (a < NDVI_DENSE)).sum() * px_ha),
                               float((a < NDVI_MODERATE).sum() * px_ha), water]})
     colours = ["#1f6b45", "#7cc36a", "#d9c58f", "#1e78e6"]
     fig = px.pie(df, names="class", values="ha", hole=0.55, title=f"Land cover, {short(f)} (satellite NDVI)",
                  color="class", color_discrete_map=dict(zip(df["class"], colours)))
-    fig.update_traces(textinfo="percent", hovertemplate="%{label}: %{value:.1f} ha")
-    fig.update_layout(height=300, margin=dict(l=10, r=10, t=30, b=10), legend=dict(orientation="h", y=-0.15))
+    fig.update_traces(textinfo="percent", textposition="inside", hovertemplate="%{label}: %{value:.1f} ha<extra></extra>",
+                      sort=False)
+    fig.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10), title_x=0,
+                      legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.02, yanchor="top", font=dict(size=11)))
     st.plotly_chart(fig, use_container_width=True)
 
 
@@ -966,12 +965,12 @@ def page_map():
 
 
 WATER_CLASS = 6    # display only: open water on the change maps
-CHANGE_CLASSES = [(S.BECAME_VEG, "Became vegetated", (40, 170, 60, 230)),
+CHANGE_CLASSES = [(S.BECAME_VEG, "New vegetation", (40, 170, 60, 230)),
                   (S.DENSER, "Denser vegetation", (160, 220, 90, 230)),
                   (S.LOST_VEG, "Lost vegetation", (220, 50, 40, 230)),
                   (S.THINNER, "Thinner vegetation", (240, 150, 50, 230))]
-OTHER_CLASSES = [(S.STABLE_VEG, "Vegetated in both years", (95, 125, 85, 230)),
-                 (S.NO_VEG, "Not vegetated in either year", (225, 205, 160, 230)),
+OTHER_CLASSES = [(S.STABLE_VEG, "Vegetation in both years", (95, 125, 85, 230)),
+                 (S.NO_VEG, "No vegetation in either year", (225, 205, 160, 230)),
                  (WATER_CLASS, "Water", (52, 120, 200, 235))]
 ALL_CLASSES = CHANGE_CLASSES + OTHER_CLASSES
 
@@ -1088,7 +1087,7 @@ def sat_veg_change_view(a: str, b: str, t: float, key: str, height: int = 460):
     cls[ok & va & vb] = S.STABLE_VEG
     px = g.res ** 2 / 10_000
     cc = st.columns(2)
-    cc[0].metric("Became vegetated", f"{(cls == S.BECAME_VEG).sum() * px:.1f} ha")
+    cc[0].metric("New vegetation", f"{(cls == S.BECAME_VEG).sum() * px:.1f} ha")
     cc[1].metric("Lost vegetation", f"{(cls == S.LOST_VEG).sum() * px:.1f} ha")
     inside = ~np.isnan(_inside_native(g))
     shown = cls.copy()
@@ -1113,20 +1112,20 @@ def vegetated_chart(df: pd.DataFrame, height: int = 280):
     fig = go.Figure()
     for src in df["Source"].unique():
         d = df[df["Source"] == src]
-        fig.add_bar(x=d["Year"], y=d["Vegetated (ha)"], name=src, marker_color=colours.get(src, "#888"),
-                    text=[f"{v:.1f}" for v in d["Vegetated (ha)"]], textposition="outside")
-    fig.update_layout(height=height, margin=dict(l=10, r=10, t=40, b=10), title="Vegetated area by dry season",
+        fig.add_bar(x=d["Year"], y=d["Vegetation (ha)"], name=src, marker_color=colours.get(src, "#888"),
+                    text=[f"{v:.1f}" for v in d["Vegetation (ha)"]], textposition="outside")
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=40, b=10), title="Vegetation area by dry season",
                       yaxis_title="ha", xaxis=dict(categoryorder="array", categoryarray=list(df["Year"])),
                       legend=dict(orientation="h", y=1.12, x=1, xanchor="right"))
     st.plotly_chart(fig, use_container_width=True)
 
 
-CHANGE_COL = "Change in vegetated area since previous row (ha)"
+CHANGE_COL = "Change in vegetation area since previous row (ha)"
 
 
 def change_table(rows) -> pd.DataFrame:
     df = pd.DataFrame(rows)
-    df[CHANGE_COL] = df["Vegetated (ha)"].diff().round(1)
+    df[CHANGE_COL] = df["Vegetation (ha)"].diff().round(1)
     return df
 
 
@@ -1134,7 +1133,7 @@ def change_metrics(df: pd.DataFrame, help_for):
     c = st.columns(len(df))
     for col, (_, r) in zip(c, df.iterrows()):
         ch = r[CHANGE_COL]
-        col.metric(f"Vegetated {r['Year']}", f"{r['Vegetated (ha)']:.1f} ha", None if pd.isna(ch) else f"{ch:+.1f} ha",
+        col.metric(f"Vegetation {r['Year']}", f"{r['Vegetation (ha)']:.1f} ha", None if pd.isna(ch) else f"{ch:+.1f} ha",
                    help=help_for(r))
 
 
@@ -1161,8 +1160,8 @@ def page_change():
             nd = ndvi_on_grid(site_key, mo, f"{site_key}-{boundary_name}")
             veg = float((np.isfinite(nd) & land & (nd >= t)).sum() * site.grid.cell_ha) if nd is not None else np.nan
             src = "Satellite"
-        rows.append({"Year": short(mo), "Source": src, "Vegetated (ha)": round(veg, 1),
-                     "Vegetated (% of land)": round(100 * veg / land_ha, 1) if land_ha else None,
+        rows.append({"Year": short(mo), "Source": src, "Vegetation (ha)": round(veg, 1),
+                     "Vegetation (% of land)": round(100 * veg / land_ha, 1) if land_ha else None,
                      "Water (ha, satellite)": sat_water_ha(mo)})
     df = change_table(rows)
     change_metrics(df, lambda r: ("Drone image: at least half of the ground green, averaged over about 5 m."
@@ -1766,8 +1765,22 @@ def page_about():
 - **Tree height before planting**: the Meta and World Resources Institute 1 m canopy height map. Over this site
   it comes from satellite images of January 2020, so it shows the trees that stood before the 2022 planting and
   cannot see seedlings. Tall tree tops are its local high points, 5 m or taller and 3 m apart.
-- **Species**: from the field inventory sample (species, measured height, stem diameter, crown width). The
-  drone cannot tell species apart, so crowns per species are estimated from the sample's shares.
+- **Trees and species page**: the crown count, heights and "new since 2020" come from the drone height model
+  (tree tops at least 2 m tall and 1.5 m apart; a crown is new when the 2020 satellite height map had no canopy
+  of 5 m or more there, otherwise older, mostly trees along the streams that stood before planting). The species
+  table comes from the field inventory sample: "Sample share" is each species' share of the trees measured in
+  the field (e.g. 35.2% of the sampled trees are Terminalia ivorensis); height, stem diameter and crown width are
+  the sample's means. The drone cannot tell species apart, so "Estimated crowns" = new crowns x sample share,
+  assuming the sample is representative. Heights use an estimated ground level; a bare-ground model (DTM) from
+  the drone survey would replace it.
+- **Green cover and greenness score** (drone image): a pixel is green when its Excess Green value
+  (2G - R - B) / (R + G + B) is above 0.05. Green cover = share of the land that is green. The greenness score is
+  the average Excess Green of the site; it is shown in the flight table below but is not a card, as NDVI from the
+  satellite measures vegetation better.
+- **NDVI figures** are averages over land: open water is left out because its NDVI is negative and would pull the
+  average down. A figure that includes the dam's water is lower, most in Nov 2022 when the dam held more open
+  water (about 0.50 instead of 0.57); in Dec 2026, with little open water, both are about 0.70. The latest dry
+  season's map stays provisional until its 45-day window closes (end of January) and is updated weekly.
 
 **Data**: drone orthomosaics (RGB, 2-4 cm) from the project's Google Drive folder, processed automatically
 when a new flight is added; the survey's elevation model (DEM). Sentinel-2 Level-2A from Microsoft Planetary
@@ -1783,7 +1796,9 @@ the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is gre
         return
     rows = pd.DataFrame([{"Flight": label(f),
                           "Image detail (cm)": round(100 * site.summaries[f].get("source_resolution_m", np.nan), 1),
-                          "Area covered (ha)": round(site.summaries[f].get("mapped_area_ha", np.nan), 1)}
+                          "Area covered (ha)": round(site.summaries[f].get("mapped_area_ha", np.nan), 1),
+                          "Green cover (%)": S.site_summary(site, f)["green_cover_pct_of_land"],
+                          "Greenness score": round(site.summaries[f].get("exg_mean", np.nan), 3)}
                          for f in flights])
     st.markdown("**Drone flights used**")
     st.dataframe(rows, hide_index=True, use_container_width=True)
@@ -1815,10 +1830,10 @@ def page_sat_overview():
     c[0].metric(f"Satellite NDVI {short(last)}", "-" if vl is None else f"{vl:.2f}",
                 None if v0 is None or vl is None or first == last else f"{vl - v0:+.2f} since {short(first)}",
                 help="Mean NDVI of the site's land, Sentinel-2 (10 m), dry season.")
-    c[1].metric(f"Vegetated {short(last)}", f"{gl[0]:.1f} ha",
+    c[1].metric(f"Vegetation {short(last)}", f"{gl[0]:.1f} ha",
                 None if first == last else f"{gl[0] - g0[0]:+.1f} ha since {short(first)}",
                 help=f"10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
-    c[2].metric(f"Share vegetated {short(last)}", f"{100 * gl[0] / gl[1]:.0f}%" if gl[1] else "-")
+    c[2].metric(f"Vegetation share {short(last)}", f"{100 * gl[0] / gl[1]:.0f}%" if gl[1] else "-")
     c[3].metric(f"Water {short(last)}", "-" if gl[2] is None else f"{gl[2]:.1f} ha",
                 help="Open water from the satellite (MNDWI).")
     dry_season_chart(months, title="Dry-season NDVI by year (satellite)")
@@ -1836,8 +1851,8 @@ def page_sat_change():
     rows = []
     for mo in picks:
         v, land, w = sat_vegetated(mo)
-        rows.append({"Year": short(mo), "Source": "Satellite", "Vegetated (ha)": round(v, 1),
-                     "Vegetated (% of land)": round(100 * v / land, 1) if land else None, "Water (ha, satellite)": w})
+        rows.append({"Year": short(mo), "Source": "Satellite", "Vegetation (ha)": round(v, 1),
+                     "Vegetation (% of land)": round(100 * v / land, 1) if land else None, "Water (ha, satellite)": w})
     df = change_table(rows)
     change_metrics(df, lambda r: f"Sentinel-2 10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
     views = {}
