@@ -52,7 +52,7 @@ def test_multiple_polygons_dissolved(tmp_path):
 def test_rejects_points_and_bad_types(tmp_path):
     p = tmp_path / "pts.geojson"
     gpd.GeoDataFrame(geometry=[Point(3.887, 7.439)], crs=4326).to_file(p, driver="GeoJSON")
-    with pytest.raises(ValueError, match="no polygons"):
+    with pytest.raises(ValueError, match="no area found"):
         load_boundary(p)
     q = tmp_path / "x.csv"
     q.write_text("a,b")
@@ -64,7 +64,7 @@ def test_zip_without_shp(tmp_path):
     z = tmp_path / "empty.zip"
     with zipfile.ZipFile(z, "w") as zf:
         zf.writestr("readme.txt", "x")
-    with pytest.raises(ValueError, match="no .shp"):
+    with pytest.raises(ValueError, match="no shapefile"):
         load_boundary(z)
 
 
@@ -78,3 +78,27 @@ def test_overlap():
 
 def load_boundary_from(g):
     return g.to_crs(32631)
+
+
+def test_outline_drawn_as_lines_and_multi_layer_zip(tmp_path):
+    import zipfile
+
+    import geopandas as gpd
+    from shapely.geometry import LineString, Point
+
+    from plantmore.aoi import load_boundary
+
+    ring = [(3.890, 7.440), (3.894, 7.440), (3.894, 7.444), (3.890, 7.444), (3.890, 7.440)]
+    d = tmp_path / "shp"
+    d.mkdir()
+    gpd.GeoDataFrame(geometry=[Point(3.891, 7.441)], crs=4326).to_file(d / "a_points.shp")   # read first, no area
+    gpd.GeoDataFrame(geometry=[LineString(ring)], crs=4326).to_file(d / "b_outline.shp")    # outline as a line
+    z = tmp_path / "site.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        for f in d.iterdir():
+            zf.write(f, f"folder/{f.name}")
+    site = load_boundary(z)
+    assert 18 < site["area_ha"].iloc[0] < 22          # about 440 m x 440 m
+    open_line = LineString(ring[:-1])                    # ends do not meet
+    gpd.GeoDataFrame(geometry=[open_line], crs=4326).to_file(tmp_path / "open.geojson", driver="GeoJSON")
+    assert load_boundary(tmp_path / "open.geojson")["area_ha"].iloc[0] > 18
