@@ -4,7 +4,7 @@ Monitoring of forest restoration sites from drone (UAV) images, Sentinel-2 satel
 orthomosaics in a Google Drive folder, or give only a site boundary for satellite monitoring; GitHub processes
 everything automatically and the web app shows the results.
 
-First site: Awba Dam Rehabilitation Site, University of Ibadan, Oyo State, Nigeria (RGB drone flights of
+First site: Awba Dam Watershed, University of Ibadan, Oyo State, Nigeria (RGB drone flights of
 November 2022 and December 2026, the survey's elevation model, and a Sentinel-2 map for every dry season from
 2022 on).
 

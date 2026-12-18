@@ -64,7 +64,7 @@ from plantmore.mapframe import add_frame  # noqa: E402
 
 RESULTS = Path(os.environ.get("GEOFOREST_RESULTS") or ROOT / "results")
 DEFAULT_SITE = "awba"
-SITE_NAMES = {"awba": "Awba Dam Rehabilitation Site, University of Ibadan"}
+SITE_NAMES = {"awba": "Awba Dam Watershed, University of Ibadan"}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "water_ha": "Water (ha)",
         "land_ha": "Land (ha)", "green_cover_pct": "Green cover (%)", "plantable_ha": "Plantable (ha)",
@@ -167,6 +167,8 @@ def overlay(kind: str, key: tuple, _site, _array=None):
         out = render.mask_overlay(_array if _array is not None else _site.water, _site.grid, render.WATER)
     elif kind == "plantable":
         out = render.mask_overlay(_array, _site.grid, render.PLANTABLE)
+    elif kind == "paths":
+        out = render.mask_overlay(_array, _site.grid, (120, 80, 50, 230))
     elif kind == "plants":
         out = render.classes_overlay(_array, _site.grid, {1: (255, 230, 0, 230), 2: (255, 79, 216, 230)})
     elif kind == "change":
@@ -488,6 +490,20 @@ def _plantable(key: tuple, _site, dry: str, open_max, buffer_m, min_patch, plant
                            exclude=exclude)
     release_memory()
     return out
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _paths(key: tuple, _site, dry: str, _xy):
+    """Paths and tracks: long, narrow open strips in the dry-season flight (left out of plantable ground)."""
+    open_ = S.plantable_area(_site.cover[dry], _site.water, _site.inside, _site.grid.res,
+                             exclude=S.near_points(_xy, _site.grid, 1.5), drop_paths=False)
+    return S.pathways(open_, _site.grid.res)
+
+
+def add_paths(m):
+    p = _paths((site_key, boundary_name, dry_flight, min_score), site, dry_flight, all_plant_xy(dry_flight))
+    if p.any():
+        add_overlay(m, overlay("paths", (site_key, boundary_name, dry_flight), site, p), "Paths and tracks", show=False)
 
 
 def plantable_now(open_max=30, buffer_m=15, min_patch=100, plant_gap_m=1.5):
@@ -958,6 +974,7 @@ def page_map():
                 f"Water {short(f)}", show=False)
     add_overlay(m, overlay("plantable", (site_key, boundary_name, dry, 30, 15, 1.5, min_score), site, plant),
                 f"Plantable ground {short(dry)}", show=False)
+    add_paths(m)
     add_plants(m, f)
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"map-full-{f}", height=640)
@@ -1213,6 +1230,7 @@ def page_zones():
     m = base_map(site, 480)
     add_overlay(m, get_rgb_overlay(site_key, flight_a, site, f"{site_key}-{flight_a}-{boundary_name}"), "Drone image")
     add_overlay(m, plantable_overlay(), "Plantable ground", show=False)
+    add_paths(m)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="zones-map", height=480)
     st.dataframe(tab.rename(columns=NICE), hide_index=True, use_container_width=True)
@@ -1259,6 +1277,7 @@ def page_planner():
     m = base_map(site, 460)
     add_overlay(m, get_rgb_overlay(site_key, dry_flight, site, f"{site_key}-{dry_flight}-{boundary_name}"), "Drone image")
     add_overlay(m, plantable_overlay(OPEN_MAX_PCT, WATER_BUFFER_M, gap), "Plantable ground")
+    add_paths(m)
     add_plants(m, dry_flight)
     add_boundary(m, boundary_gdf, zones=zones)
     show_map(m, key="planner-map", height=460)

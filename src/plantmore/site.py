@@ -269,14 +269,14 @@ def combine_plants(trees_xy, trees_radius, young_xy, min_sep_m: float = 1.0):
 
 def plantable_area(cover_dry: np.ndarray, water: np.ndarray, inside: np.ndarray, res: float,
                    open_max_pct: float = 30, water_buffer_m: float = 15, min_patch_m2: float = 100,
-                   exclude: np.ndarray | None = None) -> np.ndarray:
+                   exclude: np.ndarray | None = None, drop_paths: bool = True) -> np.ndarray:
     """Open ground that could be planted.
 
     Uses a dry-season flight, when grass is brown and mostly trees and shrubs stay
     green. Open = less than `open_max_pct` % green. Excludes water plus a buffer
     and drops patches smaller than `min_patch_m2`. `exclude` removes further cells,
     e.g. ground around trees and seedlings already planted (see near_points).
-    Roads and buildings inside the boundary are not separated yet.
+    Paths and tracks (long, narrow open strips; see pathways) are left out. Buildings are not separated yet.
     """
     from scipy import ndimage as ndi
 
@@ -288,7 +288,29 @@ def plantable_area(cover_dry: np.ndarray, water: np.ndarray, inside: np.ndarray,
     plant = open_ground & inside & ~near_water
     if exclude is not None:
         plant &= ~exclude
-    return _drop_small(plant, min_patch_m2 / (res * res))
+    plant = _drop_small(plant, min_patch_m2 / (res * res))
+    return plant & ~pathways(plant, res) if drop_paths else plant
+
+
+PATH_MAX_WIDTH_M = 6.0    # paths and tracks: open strips narrower than this ...
+PATH_MIN_RATIO = 5.0      # ... and at least this many times longer than wide ...
+PATH_MIN_LENGTH_M = 20.0  # ... and at least this long
+
+
+def pathways(open_patches: np.ndarray, res: float, max_width_m: float = PATH_MAX_WIDTH_M,
+             min_ratio: float = PATH_MIN_RATIO, min_length_m: float = PATH_MIN_LENGTH_M) -> np.ndarray:
+    """Open patches shaped like a path or track (long and narrow), which are not planted.
+
+    Length and width are those of the ellipse with the same second moments as the patch."""
+    from skimage.measure import label, regionprops
+
+    out = np.zeros(open_patches.shape, bool)
+    lab = label(open_patches, connectivity=2)
+    for r in regionprops(lab):
+        length, width = r.axis_major_length * res, max(r.axis_minor_length * res, res)
+        if width < max_width_m and length >= min_length_m and length / width >= min_ratio:
+            out[lab == r.label] = True
+    return out
 
 
 # ---------------------------------------------------------------- zones

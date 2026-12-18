@@ -206,3 +206,19 @@ def test_vegetation_change_smooths_and_finds_regrowth():
     assert (out[:, 5:15] == S.STABLE_VEG).mean() > 0.95
     assert (out[:, 45:55] == S.DENSER).mean() > 0.95
     assert S.vegetated(b, land, 0.5).mean() > 0.95
+
+
+def test_pathways_are_not_plantable():
+    import numpy as np
+
+    from plantmore import site as S
+
+    res = 0.5
+    cover = np.full((300, 300), 80.0)            # green everywhere
+    cover[20:180, 100:108] = 5                   # a 4 m wide, 80 m long open strip: a path
+    cover[200:260, 150:220] = 5                  # a 30 x 35 m open patch: plantable
+    inside = np.ones_like(cover, bool)
+    water = np.zeros_like(inside)
+    p = S.plantable_area(cover, water, inside, res)
+    assert not p[100, 104] and p[230, 180]
+    assert S.pathways(S.plantable_area(cover, water, inside, res, drop_paths=False), res)[100, 104]
