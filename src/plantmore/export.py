@@ -165,9 +165,9 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
                 pa = np.ma.masked_where(~plantable_mask, plantable_mask.astype(float))
                 ax.imshow(pa, extent=ext, cmap=ListedColormap(["#ffc400"]), alpha=0.45, interpolation="nearest")
             if big is not None and len(big):
-                ax.scatter(big[:, 0], big[:, 1], s=2.5, c="#ffe600", edgecolors="black", linewidths=0.15)
+                ax.scatter(big[:, 0], big[:, 1], s=2.5, c="#006400", edgecolors="white", linewidths=0.15)
             if young is not None and len(young):
-                ax.scatter(young[:, 0], young[:, 1], s=0.8, c="#ff4fd8", linewidths=0)
+                ax.scatter(young[:, 0], young[:, 1], s=0.8, c="#c4f01e", linewidths=0)
             ax.set_title(title, fontsize=8.5, loc="left")
             frame_axes(ax, grid, coordinates=False)
 
@@ -179,7 +179,7 @@ def bulletin_pdf(info: dict, rgb: np.ndarray, grid, plants_xy_big, plants_xy_you
         else:
             ax1 = fig.add_axes([0.06, 0.50, 0.88, 0.30])
             drone_panel(ax1, rgb, plants_xy_big, plants_xy_young, f"Drone image {info['flight_a']}", plantable)
-        fig.text(0.06, 0.455, info.get("plants_note") or ("Trees (yellow) and young plants (pink) detected in each flight; "
+        fig.text(0.06, 0.455, info.get("plants_note") or ("Trees (dark green) and young plants (lemon green) detected in each flight; "
                                                           f"plantable ground (orange) in {info['flight_a']}."),
                  fontsize=7.5, color="#333")
 

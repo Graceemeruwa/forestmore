@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
 PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Downloads", "Add a site", "About and methods"]
+         "Planting planner", "Downloads", "Accuracy labelling", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -324,3 +324,15 @@ def test_map_has_no_height_model_layer_and_water_follows_flight():
     src = Path(APP).read_text()
     assert "add_tree_tops(m" not in src                       # crowns from the height model are not a map layer
     assert 'f"Water {short(f)}"' in src and "water_by_flight[f]" in src
+
+
+def test_accuracy_labelling_page(at):
+    at.sidebar.radio[0].set_value("Accuracy labelling").run()
+    assert not at.exception, [e.value for e in at.exception]
+    first = [b for b in at.button if b.label == "Vegetation"][0]
+    first.click().run()
+    assert not at.exception
+    assert len(at.session_state["acc_labels"]) == 1
+    assert "1 of 300 points labelled" in [b.label for b in at.get("download_button")][0]
+    # the map's own class is never shown on the page
+    assert "map_class" not in str([m.value for m in at.markdown])

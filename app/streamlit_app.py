@@ -73,7 +73,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         }
 SAT_PAGES = ["Overview", "Vegetation indices", "Change analysis", "Add a site", "About and methods"]
 PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Downloads", "Add a site", "About and methods"]
+         "Planting planner", "Downloads", "Accuracy labelling", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
@@ -170,7 +170,7 @@ def overlay(kind: str, key: tuple, _site, _array=None):
     elif kind == "paths":
         out = render.mask_overlay(_array, _site.grid, (120, 80, 50, 230))
     elif kind == "plants":
-        out = render.classes_overlay(_array, _site.grid, {1: (255, 230, 0, 230), 2: (255, 79, 216, 230)})
+        out = render.classes_overlay(_array, _site.grid, {1: (0, 100, 0, 235), 2: (196, 240, 30, 235)})
     elif kind == "change":
         out = render.classes_overlay(_array, _site.grid, {1: render.GAIN, 2: render.LOSS})
     else:
@@ -251,7 +251,7 @@ def add_trees(m, trees: pd.DataFrame, show=True, limit=6000):
     t = trees.nlargest(limit, "score") if len(trees) > limit else trees
     for r in t.itertuples():
         folium.Circle([r.lat, r.lon], radius=max(0.3, (r.crown_w_m + r.crown_h_m) / 4), weight=1.5,
-                      color="#ffe600", fill=True, fill_opacity=0.25,
+                      color="#006400", fill=True, fill_opacity=0.25,
                       tooltip=f"larger tree, confidence {r.score:.2f}, crown {r.crown_w_m:.1f} x {r.crown_h_m:.1f} m").add_to(fg)
     fg.add_to(m)
 
@@ -260,7 +260,7 @@ def add_young(m, young: pd.DataFrame, show=True, limit=15000):
     fg = folium.FeatureGroup(name=f"Young trees and seedlings ({len(young):,})", show=show)
     t = young.nlargest(limit, "crown_area_m2") if len(young) > limit else young
     for r in t.itertuples():
-        folium.Circle([r.lat, r.lon], radius=max(0.25, r.crown_diameter_m / 2), weight=1.5, color="#ff4fd8",
+        folium.Circle([r.lat, r.lon], radius=max(0.25, r.crown_diameter_m / 2), weight=1.5, color="#c4f01e",
                       fill=True, fill_opacity=0.3,
                       tooltip=f"young plant, crown about {r.crown_diameter_m:.1f} m across").add_to(fg)
     fg.add_to(m)
@@ -517,7 +517,7 @@ def plantable_overlay(open_max=30, buffer_m=15, plant_gap_m=1.5):
 
 
 def plants_overlay(flight):
-    """Larger trees (yellow) and young plants (pink) painted at crown size as one image layer."""
+    """Larger trees (dark green) and young plants (lemon green) painted at crown size as one image layer."""
     big, young, _ = plants_current(flight)
     n = (0 if big is None else len(big)) + (0 if young is None else len(young))
     if n == 0:
@@ -535,7 +535,7 @@ def add_plants(m, flight, show=False):
     ov, n = plants_overlay(flight)
     if ov is None:
         return
-    add_overlay(m, ov, "Trees (yellow) and young plants (pink)", show=show)
+    add_overlay(m, ov, "Trees (dark green) and young plants (lemon green)", show=show)
 
 
 def latest_wet():
@@ -1519,7 +1519,7 @@ def build_bulletin() -> bytes:
     big, young, pinfo = plants_current(flight_a)
     plants_note = None
     if pinfo:
-        plants_note = (f"Trees (yellow) and young plants (pink). {short(flight_a)}: the {pinfo['carried']:,} plants mapped in "
+        plants_note = (f"Trees (dark green) and young plants (lemon green). {short(flight_a)}: the {pinfo['carried']:,} plants mapped in "
                        f"{short(pinfo['earlier'])} that are still under canopy, plus {pinfo['new']:,} also seen in "
                        f"{short(flight_a)}. Plantable ground in orange.")
     before = None
@@ -1823,6 +1823,113 @@ the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is gre
     st.dataframe(rows, hide_index=True, use_container_width=True)
 
 
+# ------------------------------------------------------------------ accuracy labelling
+
+LABEL_CLASSES = ["Vegetation", "No vegetation", "Water"]
+
+
+def _label_points() -> pd.DataFrame | None:
+    p = ROOT / "accuracy" / site_key / "sample_key.csv"
+    if not p.exists():
+        return None
+    return pd.read_csv(p)[["point_id", "flight", "lat", "lon", "x", "y"]]   # the map's class is never shown
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _label_view(site: str, flight: str, x: float, y: float, half_m: float, px: int = 420):
+    """Drone image around a point, with a 5 m circle and a centre mark."""
+    import rasterio
+    from PIL import Image, ImageDraw
+    from rasterio.windows import from_bounds
+
+    with rasterio.open(RESULTS / site / flight / "rgb_display.tif") as src:
+        win = from_bounds(x - half_m, y - half_m, x + half_m, y + half_m, src.transform)
+        arr = src.read([1, 2, 3], window=win, boundless=True, fill_value=255)
+    img = Image.fromarray(np.clip(np.nan_to_num(arr, nan=255), 0, 255).astype("uint8").transpose(1, 2, 0))
+    img = img.resize((px, px), Image.LANCZOS)
+    d = ImageDraw.Draw(img)
+    c, r = px / 2, 5 / (2 * half_m) * px
+    d.ellipse([c - r, c - r, c + r, c + r], outline=(255, 230, 0), width=3)
+    d.line([c - 6, c, c + 6, c], fill=(255, 0, 0), width=2)
+    d.line([c, c - 6, c, c + 6], fill=(255, 0, 0), width=2)
+    return img
+
+
+def page_labelling():
+    st.subheader("Accuracy labelling")
+    pts = _label_points()
+    if pts is None:
+        st.info("No accuracy sample for this site yet.")
+        return
+    st.markdown("Look at the ground **inside the yellow circle** (5 m around the point) and choose what it is. "
+                "Vegetation: at least half of the ground green (trees, shrubs, grass, floating plants). "
+                "No vegetation: bare soil, path, building, dry grass. Water: open water surface.")
+    labels = st.session_state.setdefault("acc_labels", {})
+    with st.expander("Continue earlier work (upload your labels CSV)"):
+        up = st.file_uploader("Labels CSV downloaded from this page", type=["csv"], key="acc-upload")
+        if up is not None and st.button("Load these labels", key="acc-load"):
+            old = pd.read_csv(up)
+            for r in old.itertuples(index=False):
+                if isinstance(r.reference_class, str) and r.reference_class in LABEL_CLASSES:
+                    labels[r.point_id] = {"reference_class": r.reference_class,
+                                          "confidence": getattr(r, "confidence", "high"),
+                                          "labelled_at": getattr(r, "labelled_at", "")}
+            st.success(f"Loaded {len(old)} labels.")
+    flights_s = sorted(pts["flight"].unique())
+    fl = st.segmented_control("Flight", flights_s, default=flights_s[0], format_func=short, key="acc-flight") or flights_s[0]
+    sub = pts[pts["flight"] == fl].sort_values("point_id").reset_index(drop=True)
+    done = sub["point_id"].isin(labels.keys()).sum()
+    st.progress(done / len(sub), text=f"{short(fl)}: {done} of {len(sub)} labelled")
+    ids = list(sub["point_id"])
+    key_i = f"acc-i-{fl}"
+    if key_i not in st.session_state:
+        todo = [i for i, pid in enumerate(ids) if pid not in labels]
+        st.session_state[key_i] = todo[0] if todo else 0
+    i = st.session_state[key_i]
+    r = sub.iloc[i]
+    pid = r["point_id"]
+    c = st.columns([3, 2])
+    with c[0]:
+        v = st.columns(2)
+        v[0].image(_label_view(site_key, fl, r["x"], r["y"], 15), caption=f"{pid}: 30 m across", use_container_width=True)
+        v[1].image(_label_view(site_key, fl, r["x"], r["y"], 50), caption="100 m across (context)",
+                   use_container_width=True)
+    with c[1]:
+        st.markdown(f"### Point {pid}  ({i + 1} of {len(ids)})")
+        cur = labels.get(pid)
+        if cur:
+            st.caption(f"Labelled: {cur['reference_class']} ({cur['confidence']} confidence)")
+        unsure = st.checkbox("Not sure (low confidence)", key=f"acc-unsure-{pid}")
+
+        def choose(cls):
+            labels[pid] = {"reference_class": cls, "confidence": "low" if unsure else "high",
+                           "labelled_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")}
+            nxt = [j for j in list(range(i + 1, len(ids))) + list(range(0, i)) if ids[j] not in labels]
+            st.session_state[key_i] = nxt[0] if nxt else i
+
+        for cls in LABEL_CLASSES:
+            st.button(cls, key=f"acc-{cls}-{pid}", on_click=choose, args=(cls,), use_container_width=True,
+                      type="primary" if cur and cur["reference_class"] == cls else "secondary")
+        n = st.columns(2)
+        n[0].button("Previous", key="acc-prev", use_container_width=True, disabled=i == 0,
+                    on_click=lambda: st.session_state.__setitem__(key_i, max(i - 1, 0)))
+        n[1].button("Next", key="acc-next", use_container_width=True, disabled=i == len(ids) - 1,
+                    on_click=lambda: st.session_state.__setitem__(key_i, min(i + 1, len(ids) - 1)))
+        jump = st.selectbox("Go to point", ids, index=i, key=f"acc-jump-{fl}-{i}")
+        if jump != pid:
+            st.session_state[key_i] = ids.index(jump)
+            st.rerun()
+    out = pts[["point_id", "flight", "lat", "lon"]].copy()
+    out["reference_class"] = out["point_id"].map(lambda p_: labels.get(p_, {}).get("reference_class", ""))
+    out["confidence"] = out["point_id"].map(lambda p_: labels.get(p_, {}).get("confidence", ""))
+    out["labelled_at"] = out["point_id"].map(lambda p_: labels.get(p_, {}).get("labelled_at", ""))
+    total = (out["reference_class"] != "").sum()
+    st.download_button(f"Download labels CSV ({total} of {len(out)} points labelled)", out.to_csv(index=False).encode(),
+                       f"GeoForest_accuracy_labels_{site_key}.csv", "text/csv", type="primary", key="acc-dl")
+    st.caption("Labels stay in this browser tab only: download the CSV before closing the page or when stopping, "
+               "and upload it above to continue later. Send the finished CSV for the accuracy figures.")
+
+
 # ------------------------------------------------------------------ sites monitored by satellite only
 
 def sat_vegetated(month: str):
@@ -1916,6 +2023,6 @@ else:
     {
         "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and species": page_trees,
         "Management zones": page_zones, "Planting planner": page_planner, "Vegetation indices": page_indices,
-        "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
+        "Downloads": page_downloads, "Accuracy labelling": page_labelling, "Add a site": page_add_site, "About and methods": page_about,
     }[page]()
 release_memory()
