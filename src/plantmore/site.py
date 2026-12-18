@@ -302,14 +302,21 @@ def pathways(open_patches: np.ndarray, res: float, max_width_m: float = PATH_MAX
     """Open patches shaped like a path or track (long and narrow), which are not planted.
 
     Length and width are those of the ellipse with the same second moments as the patch."""
-    from skimage.measure import label, regionprops
+    from scipy import ndimage as ndi
 
     out = np.zeros(open_patches.shape, bool)
-    lab = label(open_patches, connectivity=2)
-    for r in regionprops(lab):
-        length, width = r.axis_major_length * res, max(r.axis_minor_length * res, res)
+    lab, n = ndi.label(open_patches, structure=np.ones((3, 3), bool))
+    for i, sl in enumerate(ndi.find_objects(lab), start=1):
+        if sl is None:
+            continue
+        rr, cc = np.nonzero(lab[sl] == i)
+        if len(rr) < 3:
+            continue
+        ev = np.linalg.eigvalsh(np.cov(np.vstack([rr, cc])) + np.eye(2) / 12)   # + pixel's own spread
+        length, width = 4 * np.sqrt(ev[1]) * res, max(4 * np.sqrt(max(ev[0], 0)) * res, res)
         if width < max_width_m and length >= min_length_m and length / width >= min_ratio:
-            out[lab == r.label] = True
+            sub = out[sl]
+            sub[lab[sl] == i] = True
     return out
 
 
