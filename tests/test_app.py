@@ -336,3 +336,31 @@ def test_accuracy_labelling_page(at):
     assert "1 of 300 points labelled" in [b.label for b in at.get("download_button")][0]
     # the map's own class is never shown on the page
     assert "map_class" not in str([m.value for m in at.markdown])
+
+
+def test_github_settings_formats_and_errors():
+    import ast
+    import types
+
+    src = Path(APP).read_text()
+    tree = ast.parse(src)
+    keep = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.Assign)) and
+            getattr(n, "name", None) in ("github_settings", "github_error") or
+            (isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "DEFAULT_REPO" for t in n.targets))]
+    mod = types.ModuleType("gh")
+
+    class Secrets(dict):
+        def keys(self):
+            return super().keys()
+
+    def run(sec):
+        mod.st = types.SimpleNamespace(secrets=Secrets(sec))
+        exec(compile(ast.Module(body=keep, type_ignores=[]), "gh", "exec"), mod.__dict__)
+        return mod.github_settings()
+
+    assert run({"github": {"token": "t", "repo": "a/b"}}) == ("t", "a/b", None)
+    assert run({"GITHUB_TOKEN": "t"}) == ("t", "Patriciashomide/PlantMore", None)
+    assert run({"github": {"token": "t", "repo": "https://github.com/a/b.git"}})[1] == "a/b"
+    tok, repo, problem = run({"other": "x"})
+    assert tok is None and "other" in problem and "x" not in problem.replace("example", "")
+    assert "403" in mod.github_error(types.SimpleNamespace(code=403), "a/b")
