@@ -1,0 +1,23 @@
+name: wdpa check
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -q geopandas
+      - run: |
+          python - <<'PY'
+          import ast, json, io, urllib.parse, urllib.request
+          import geopandas as gpd
+          src = open("app/streamlit_app.py").read()
+          start = src.index("WDPA_URL = "); end = src.index("def png_data_url")
+          ns = {"json": json, "io": io, "gpd": gpd}
+          exec(src[start:end], ns)
+          hits = ns["wdpa_search"]("Omo", "NGA")
+          print(len(hits), hits[:3])
+          g = ns["wdpa_boundary"](hits[0]["site_id"])
+          print(g.crs, g.to_crs(g.estimate_utm_crs()).area.sum() / 1e4, "ha")
+          PY

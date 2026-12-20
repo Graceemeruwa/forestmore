@@ -1674,7 +1674,7 @@ def _upload_password():
     return None
 
 
-def add_site_unlocked() -> bool:
+def add_site_unlocked(what: str = "Adding a site") -> bool:
     """Adding a site needs the password set in the app's secrets (upload_password). Viewing needs none."""
     import hmac
 
@@ -1682,10 +1682,10 @@ def add_site_unlocked() -> bool:
         return True
     pw = _upload_password()
     if not pw:
-        st.info("Adding sites is switched off for this app. Contact the GeoForest team to add a site.")
+        st.info(f"{what} is switched off for this app. Contact the GeoForest team.")
         return False
-    st.markdown("Adding a site starts processing on the project's servers, so it needs the team's password.")
-    typed = st.text_input("Password", type="password", key="add-site-pw")
+    st.markdown(f"{what} starts processing on the project's servers, so it needs the team's password.")
+    typed = st.text_input("Password", type="password", key=f"pw-{what}")
     if typed:
         if hmac.compare_digest(typed.encode(), pw.encode()):
             st.session_state["can_add"] = True
@@ -2361,7 +2361,7 @@ def new_analysis_form():
     if st.session_state.get("pending_analysis"):
         track_analysis()
         return
-    if not add_site_unlocked():
+    if not add_site_unlocked("Starting an analysis"):
         return
     title = st.text_input("Name of the analysis", placeholder="e.g. Omo Forest Reserve land cover")
     src = st.radio("Boundary", ["Upload a file", "Search the World Database on Protected Areas (WDPA)"],
@@ -2553,10 +2553,10 @@ def analysis_results():
         st.dataframe(pd.DataFrame(tr["matrix"]).T, use_container_width=True)
     if "mca_class_ha" in n:
         st.markdown("**Multi-criteria analysis**")
-        cc = st.columns(len(n["mca_class_ha"]) + 1)
-        for col, (k2, v) in zip(cc, n["mca_class_ha"].items()):
-            col.metric(k2, f"{v:,.1f} ha")
-        cc[-1].metric("Left out", f"{n.get('mca_excluded_ha', 0):,.1f} ha")
+        mt = pd.DataFrame({"Score class": list(n["mca_class_ha"]) + ["Left out (constraints)"],
+                           "Area (ha)": list(n["mca_class_ha"].values()) + [n.get("mca_excluded_ha", 0)]})
+        mt["Share (%)"] = (100 * mt["Area (ha)"] / max(mt["Area (ha)"].sum(), 1e-9)).round(1)
+        st.dataframe(mt, hide_index=True, use_container_width=True)
         st.caption("Weights: " + ", ".join(f"{AN.CRITERIA.get(k2, (k2,))[0]} {w}" for k2, w in n["mca_weights"].items())
                    + (". Left out: " + ", ".join(n["mca_excluded"]) if n.get("mca_excluded") else "") +
                    ". Classes: very low < 0.2, low 0.2-0.4, moderate 0.4-0.6, high 0.6-0.8, very high ≥ 0.8.")
