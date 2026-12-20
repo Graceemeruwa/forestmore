@@ -310,7 +310,8 @@ def standardise(a: np.ndarray, direction: str, inside: np.ndarray) -> np.ndarray
 
 def mca(layers: dict, spec: dict, inside: np.ndarray, excluded: np.ndarray) -> tuple[np.ndarray, dict]:
     """Weighted linear combination. spec: {criterion: {"weight": w, "direction": "higher"/"lower"}}."""
-    use = {k: v for k, v in spec.items() if float(v.get("weight", 0)) > 0 and k in layers}
+    use = {k: v for k, v in spec.items() if float(v.get("weight", 0)) > 0 and k in layers
+           and np.isfinite(layers[k][inside]).any()}
     if not use:
         raise RuntimeError("multi-criteria analysis needs at least one criterion with a weight above 0")
     wsum = sum(float(v["weight"]) for v in use.values())
@@ -457,11 +458,14 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
         if labels is None and any(c in spec for c in ("dist_water", "dist_built")):
             labels = worldcover(boundary, transform, shape, crs, catalog=cat)
         lc = cls.get(last, labels)
-        if lc is not None:
-            for name, code in (("dist_water", 80), ("dist_built", 50)):
-                src = lc == code
-                layers[name] = (ndi.distance_transform_edt(~src) * 10.0).astype("float32") if src.any() else \
-                    np.full(shape, 1e4, "float32")
+        sources = {"dist_water": ixs[last]["mndwi"] > 0, "dist_built": np.zeros(shape, bool)}
+        if lc is not None:            # land cover adds mapped water and built-up; MNDWI finds small water bodies
+            sources["dist_water"] |= lc == 80
+            sources["dist_built"] |= lc == 50
+        for name, src in sources.items():
+            src = np.nan_to_num(src).astype(bool)
+            layers[name] = (ndi.distance_transform_edt(~src) * 10.0).astype("float32") if src.any() else \
+                np.full(shape, np.nan, "float32")
         excl_names = set(job.get("mca", {}).get("exclude", []))
         excluded = np.zeros(shape, bool)
         if lc is not None:
