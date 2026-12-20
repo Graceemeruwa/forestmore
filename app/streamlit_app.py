@@ -1623,8 +1623,11 @@ def github_settings():
     if hasattr(g, "get"):
         token = g.get("token") or g.get("TOKEN")
         repo = g.get("repo") or g.get("REPO")
-    token = token or sec.get("GITHUB_TOKEN") or sec.get("github_token")
-    repo = repo or sec.get("GITHUB_REPO") or sec.get("github_repo") or DEFAULT_REPO
+    if hasattr(g, "get"):
+        token = token or g.get("github_pat") or g.get("pat")
+    token = (token or sec.get("GITHUB_TOKEN") or sec.get("github_token") or sec.get("github_pat")
+             or sec.get("GITHUB_PAT") or sec.get("token"))
+    repo = repo or sec.get("GITHUB_REPO") or sec.get("github_repo") or sec.get("repo") or DEFAULT_REPO
     if not token:
         names = ", ".join(sorted(sec)) or "none"
         return None, None, ("No GitHub token found in the app's secrets (secret names found: " + names + "). "

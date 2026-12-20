@@ -360,6 +360,7 @@ def test_github_settings_formats_and_errors():
 
     assert run({"github": {"token": "t", "repo": "a/b"}}) == ("t", "a/b", None)
     assert run({"GITHUB_TOKEN": "t"}) == ("t", "Patriciashomide/PlantMore", None)
+    assert run({"github_pat": "t", "repo": "a/b"}) == ("t", "a/b", None)
     assert run({"github": {"token": "t", "repo": "https://github.com/a/b.git"}})[1] == "a/b"
     tok, repo, problem = run({"other": "x"})
     assert tok is None and "other" in problem and "x" not in problem.replace("example", "")
