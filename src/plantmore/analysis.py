@@ -91,7 +91,7 @@ def write_tif(path, arr, transform, crs, nodata=None):
         o.write(arr, 1)
 
 
-MAX_PNG_PX = 1400
+MAX_PNG_PX = 1000
 
 
 def png_overlay(path, rgba: np.ndarray):

@@ -63,6 +63,7 @@ jobs:
           json.dump(s, open(p, "w"), indent=1)
           PY
               rm -f "$out"/*.tif "$out/${id}_results.zip"
+              find "$out" -name report.pdf -size +2M -delete    # large reports stay in the zip only
             fi
             push "$out" "Analysis $id: results"
           done
