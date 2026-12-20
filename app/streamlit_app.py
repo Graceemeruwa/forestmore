@@ -1852,6 +1852,17 @@ the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is gre
     references_block()
     if site is None:
         return
+    acc = ROOT / "accuracy" / site_key / "accuracy_results.csv"
+    if acc.exists():
+        st.markdown("**Accuracy of the vegetation maps** (stratified random sample of 300 points, 50 per class per "
+                    "flight, labelled independently on the drone images; area-weighted estimates with 95% intervals, "
+                    "Olofsson et al. 2014)")
+        t = pd.read_csv(acc)
+        t["Flight"] = t["Flight"].map(lambda f_: short(f_))
+        st.dataframe(t.fillna(""), hide_index=True, use_container_width=True)
+        st.caption("Vegetation means green vegetation (at least half of the ground green over about 5 m); dry grass and "
+                   "leafless shrubs count as no vegetation. In Dec 2026 about 5 ha of the reservoir covered by floating "
+                   "plants is outside the three sampled classes.")
     rows = pd.DataFrame([{"Flight": label(f),
                           "Image detail (cm)": round(100 * site.summaries[f].get("source_resolution_m", np.nan), 1),
                           "Area covered (ha)": round(site.summaries[f].get("mapped_area_ha", np.nan), 1),
