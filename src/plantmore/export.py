@@ -50,7 +50,7 @@ Coordinate system: {crs} (UTM zone 31N, metres). Grid cell: {res} m.
 
 Files
 - vegetation_change_<from>_to_<to>.tif : drone vegetation change, 0.5 m. 1 became vegetated, 2 lost vegetation,
-  3 vegetated in both years, 0 not vegetated in either year, 4 denser, 5 thinner, 6 water, 255 outside the site
+  3 vegetated in both years, 0 not vegetated in either year, 6 water (4 denser and 5 thinner appear only for flights without a Random Forest map), 255 outside the site
 - ndvi_<YYYY-MM>.tif : Sentinel-2, 10 m, one per dry season. Band 1 NDVI, band 2 number of clear looks,
   band 3 share of looks that are water, band 4 median MNDWI (water where above -0.2)
 - ndvi_change_<from>_to_<to>.tif : NDVI difference (later minus earlier), 10 m
