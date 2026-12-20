@@ -31,6 +31,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -q -e ".[geo,satellite]" matplotlib
       - name: run pending jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
@@ -47,5 +49,20 @@ jobs:
             beat=$!
             python -m plantmore.analysis "$j" --results results/analysis 2>&1 | tee "$out/log.txt" || true
             kill $beat 2>/dev/null || true
+            # full results (GeoTIFFs, tables, report) as one zip on the Releases page; light files in the repository
+            if [ -f "$out/${id}_results.zip" ]; then
+              gh release create "analysis-$id" "$out/${id}_results.zip" --title "Image analysis: $id" \
+                --notes "Results of analysis_jobs/$id.yaml" 2>/dev/null \
+                || gh release upload "analysis-$id" "$out/${id}_results.zip" --clobber
+              python - "$out" "$id" <<'PY'
+          import json, os, sys
+          out, jid = sys.argv[1], sys.argv[2]
+          p = os.path.join(out, "summary.json")
+          s = json.load(open(p))
+          s["results_zip"] = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/analysis-{jid}/{jid}_results.zip"
+          json.dump(s, open(p, "w"), indent=1)
+          PY
+              rm -f "$out"/*.tif "$out/${id}_results.zip"
+            fi
             push "$out" "Analysis $id: results"
           done

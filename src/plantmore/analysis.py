@@ -91,10 +91,18 @@ def write_tif(path, arr, transform, crs, nodata=None):
         o.write(arr, 1)
 
 
+MAX_PNG_PX = 1400
+
+
 def png_overlay(path, rgba: np.ndarray):
+    """Map picture for the app (at most MAX_PNG_PX on the long side, so large areas stay light)."""
     from PIL import Image
 
-    Image.fromarray(rgba, "RGBA").save(path)
+    im = Image.fromarray(rgba, "RGBA")
+    if max(im.size) > MAX_PNG_PX:
+        f = MAX_PNG_PX / max(im.size)
+        im = im.resize((max(1, int(im.width * f)), max(1, int(im.height * f))), Image.NEAREST)
+    im.save(path)
 
 
 def _hex(c):
@@ -391,7 +399,11 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
     px = abs(transform.a * transform.e) / 1e4
     boundary.to_crs(4326).to_file(out / "boundary.geojson", driver="GeoJSON")
     b4 = boundary.to_crs(4326).total_bounds
+    from rasterio.warp import transform_bounds
+
+    gb = transform_bounds(crs, 4326, *_bounds(transform, shape))
     summary = {"id": job.get("id"), "title": job.get("title"), "area_ha": round(ha, 1), "years": years,
+               "overlay_bounds": [[gb[1], gb[0]], [gb[3], gb[2]]],
                "processes": procs, "crs": str(crs), "bounds": [[float(b4[1]), float(b4[0])], [float(b4[3]), float(b4[2])]],
                "res_m": res, "outputs": {}, "numbers": {}}
     cat = catalog or _catalog()
@@ -405,6 +417,8 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
     last = years[-1]
 
     def save(name, arr, nodata=None, rgba=None, label=None, legend=None):
+        if arr.dtype == np.float32:      # 3 decimals are plenty for indices and scores; compresses far better
+            arr = np.round(arr, 3)
         write_tif(out / f"{name}.tif", arr, transform, crs, nodata)
         if rgba is not None:
             png_overlay(out / f"{name}.png", rgba)
@@ -519,8 +533,21 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
         (out / "summary.json").write_text(json.dumps(summary, indent=1))
     except Exception as e:
         log(f"report skipped: {type(e).__name__}: {e}")
+    import zipfile
+
+    with zipfile.ZipFile(out / f"{out.name}_results.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(out.iterdir()):
+            if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson") or f.name == "summary.json":
+                z.write(f, f.name)
     _status(out, "done", len(steps), len(steps), state="done")
     return summary
+
+
+def _bounds(transform, shape):
+    h, w = shape
+    x0, y1 = transform * (0, 0)
+    x1, y0 = transform * (w, h)
+    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
 def _kml(pts, path):

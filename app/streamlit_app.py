@@ -2512,13 +2512,15 @@ def analysis_results():
         m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], tiles=None, control_scale=True, max_zoom=19)
         folium.TileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
                          attr="Esri World Imagery", name="Satellite basemap").add_to(m)
-        import rasterio
-
-        with rasterio.open(out / o["tif"]) as r:
+        if s.get("overlay_bounds"):
+            (by0, bx0), (by1, bx1) = s["overlay_bounds"]
+        else:                                    # older results: bounds from the GeoTIFF
+            import rasterio
             from rasterio.warp import transform_bounds
 
-            b = transform_bounds(r.crs, 4326, *r.bounds)
-        folium.raster_layers.ImageOverlay(png_data_url(out / o["png"]), bounds=[[b[1], b[0]], [b[3], b[2]]],
+            with rasterio.open(out / o["tif"]) as r:
+                bx0, by0, bx1, by1 = transform_bounds(r.crs, 4326, *r.bounds)
+        folium.raster_layers.ImageOverlay(png_data_url(out / o["png"]), bounds=[[by0, bx0], [by1, bx1]],
                                           name=lay, opacity=0.85).add_to(m)
         if (out / "boundary.geojson").exists():
             folium.GeoJson(str(out / "boundary.geojson"), name="Boundary",
@@ -2584,16 +2586,19 @@ def analysis_results():
                 except Exception as e:
                     st.error(f"Could not read the labels: {e}")
 
-    import zipfile
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(out.iterdir()):
-            if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson", ".json"):
-                z.write(f, f.name)
     d1, d2 = st.columns(2)
-    d1.download_button("Download all results (zip: GeoTIFFs, tables, report)", buf.getvalue(), f"{out.name}.zip",
-                       "application/zip", type="primary")
+    if s.get("results_zip"):
+        d1.link_button("Download all results (zip: GeoTIFFs, tables, report)", s["results_zip"], type="primary")
+    else:
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(out.iterdir()):
+                if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson", ".json"):
+                    z.write(f, f.name)
+        d1.download_button("Download all results (zip: GeoTIFFs, tables, report)", buf.getvalue(), f"{out.name}.zip",
+                           "application/zip", type="primary")
     if (out / "report.pdf").exists():
         d2.download_button("Report (PDF)", (out / "report.pdf").read_bytes(), f"{out.name}_report.pdf",
                            "application/pdf")
