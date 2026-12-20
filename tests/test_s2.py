@@ -289,3 +289,9 @@ def test_incomplete_map_is_redone(tmp_path, monkeypatch):
     s2.update_flight_maps(tmp_path, b, extra=["2026-12"], today="2027-02-01", log=lambda *a: None)   # completes now
     s2.update_flight_maps(tmp_path, b, extra=["2026-12"], today="2027-02-08", log=lambda *a: None)   # done: skipped
     assert calls == ["2026-12-15"] * 3
+
+
+def test_pending_months_newest_first(tmp_path):
+    from plantmore.s2 import pending_months
+
+    assert pending_months(tmp_path, ["2022-12", "2024-12", "2023-12"]) == ["2024-12", "2023-12", "2022-12"]

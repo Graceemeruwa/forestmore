@@ -30,12 +30,34 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -q -e ".[geo,satellite]"
       - name: prepare satellite-only sites
         run: python -m plantmore.sites satellite-sites
+      - name: new sites first (one map at a time, newest first, saved after each)
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          new=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" -- sites/ 2>/dev/null | cut -d/ -f2 | sort -u)
+          for s in $new; do
+            d="results/$s"
+            [ -f "$d/site_boundary.geojson" ] || continue
+            echo "== new site $s"
+            git add -f "$d/site_boundary.geojson" "$d/site.json" 2>/dev/null || true
+            git commit -qm "New site $s: boundary" && { git pull -q --rebase && git push -q; } || true
+            for m in $(plantmore s2-maps "$d" --pending); do
+              plantmore s2-maps "$d" --extra "$m" >> "$d/s2_log.txt" 2>&1 || true
+              git add -f "$d/satellite/$m/s2_ndvi.tif" "$d/satellite/$m/s2_ndvi.json" 2>/dev/null || true
+              git commit -qm "New site $s: NDVI $m" && { git pull -q --rebase && git push -q; } || true
+            done
+          done
       - name: update NDVI series for each site
         run: |
           status=0

@@ -188,6 +188,25 @@ def commit_files(files: dict[str, bytes], repo: str, token: str, message: str, b
     return written
 
 
+def github_list(repo: str, token: str, path: str, branch: str = "main", opener=None) -> list[str]:
+    """Names in a folder of a GitHub repository ([] if it does not exist yet)."""
+    import urllib.error
+    import urllib.request
+
+    opener = opener or urllib.request.urlopen
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/contents/{path}?ref={branch}",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                          "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "geoforest"})
+    try:
+        with opener(req, timeout=15) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return []
+        raise
+    return [d["name"] for d in data] if isinstance(data, list) else []
+
+
 def merge_results(incoming: str | Path, results_root: str | Path = "results", sites_root: str | Path = "sites",
                   log=print) -> list[str]:
     """Move processed flights from incoming/<site>/<flight>/ into results/, then for each touched site

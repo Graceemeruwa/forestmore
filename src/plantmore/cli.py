@@ -48,6 +48,7 @@ def main(argv=None):
     sm.add_argument("results", help="results folder of one site")
     sm.add_argument("--days", type=int, default=45)
     sm.add_argument("--redo", action="store_true")
+    sm.add_argument("--pending", action="store_true", help="only print the months still to make, newest first")
     sm.add_argument("--extra", nargs="*", default=None,
                     help="extra months (YYYY-MM) without a flight; default: satellite_dates in sites/<name>/site.yaml")
 
@@ -108,6 +109,11 @@ def main(argv=None):
             cfg = Path("sites") / Path(args.results).name / "site.yaml"
             flights = sorted(p.name for p in Path(args.results).glob("*") if (p / "summary.json").exists())
             extra = satellite_months(yaml.safe_load(cfg.read_text()) or {}, flights) if cfg.exists() else []
+        if args.pending:
+            from .s2 import pending_months
+
+            print(" ".join(pending_months(args.results, extra)))
+            return
         print(json.dumps({"maps": update_flight_maps(args.results, days=args.days, redo=args.redo, extra=extra)}))
     elif args.cmd == "reproject":
         import os

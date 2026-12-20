@@ -363,6 +363,17 @@ def _water_band(path):
         return None
 
 
+def pending_months(results_dir, extra: list[str] | None = None) -> list[str]:
+    """Satellite-only months (from `extra`) whose map is missing or not complete, newest first."""
+    rdir = Path(results_dir)
+    out = []
+    for m in sorted(set(extra or []), reverse=True):
+        f = rdir / "satellite" / m / "s2_ndvi.tif"
+        if not (f.exists() and _water_band(f) == WATER_BAND and _complete(f.with_suffix(".json"))):
+            out.append(m)
+    return out
+
+
 def update_flight_maps(results_dir, boundary=None, days: int = 45, redo: bool = False, log=print,
                        extra: list[str] | None = None, today: str | None = None, **kw) -> list[str]:
     """Write <flight>/s2_ndvi.tif (+ .json) for every flight folder (YYYY-MM) that lacks one, and

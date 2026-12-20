@@ -1651,10 +1651,48 @@ def github_error(e, repo: str) -> str:
     return f"{type(e).__name__}: {e}"
 
 
+def track_new_site(max_minutes: int = 25):
+    """Progress bar for a site just added: one step per satellite map as each is saved to the repository."""
+    import time
+
+    from plantmore.sites import github_list
+
+    job = st.session_state.get("pending_site")
+    token, repo, _ = github_settings()
+    if not job or not token:
+        return
+    slug, title = job["slug"], job["title"]
+    year_now = pd.Timestamp.today().year
+    last = year_now if pd.Timestamp.today() >= pd.Timestamp(f"{year_now}-10-31") else year_now - 1
+    n = max(last - job["from"] + 1, 1) if job["source"] != "drone" else 1
+    bar = st.progress(0.02, text=f"{title}: starting…")
+    t0 = time.time()
+    while time.time() - t0 < max_minutes * 60:
+        try:
+            if job["source"] == "drone":
+                done = int(any(x[:4].isdigit() for x in github_list(repo, token, f"results/{slug}")))
+            else:
+                done = len(github_list(repo, token, f"results/{slug}/satellite"))
+        except Exception:
+            done = 0
+        frac = min(done / n, 1.0)
+        if frac >= 1:
+            bar.progress(1.0, text=f"{title}: ready")
+            st.session_state.pop("pending_site", None)
+            st.caption("It appears in the Forest Name list within a minute (refresh the page if needed).")
+            return
+        what = "processing drone images" if job["source"] == "drone" else f"{done} of {n} dry-season maps"
+        bar.progress(0.02 + 0.98 * frac, text=f"{title}: {what}…")
+        time.sleep(10)
+    bar.progress(min(0.02 + 0.98 * frac, 0.99), text=f"{title}: still processing; check back later")
+
+
 def page_add_site():
     from plantmore.sites import commit_files, package_zip, parse_drive_link, site_files
 
     st.subheader("Add a site")
+    if st.session_state.get("pending_site"):
+        track_new_site()
     st.markdown("Add another forest site. Choose what you have: drone images, a boundary for satellite monitoring, "
                 "or both. Processing runs automatically on GitHub, then the site appears in the Forest Name list.")
     SOURCES = {"Drone images only": "drone", "Satellite only (boundary, no drone images)": "satellite",
@@ -1679,7 +1717,7 @@ def page_add_site():
             month = c[1].selectbox("Flight month (single image only)", list(range(1, 13)),
                                    format_func=lambda m: MONTHS[m - 1])
         if source in ("satellite", "both"):
-            sat_from = st.selectbox("Satellite maps from (dry season of)", list(range(2017, 2027)), index=2,
+            sat_from = st.selectbox("Satellite maps from (dry season of)", list(range(2017, 2027)), index=5,
                                     help="One Sentinel-2 map per dry season (mid-December) from this year on; "
                                          "each new year is added automatically.")
         need = "required" if source == "satellite" else "optional: else the area the flights cover"
@@ -1713,8 +1751,9 @@ def page_add_site():
     if token and repo:
         try:
             commit_files(files, repo, token, f"Add site {title}")
-            st.success(f"Site '{title}' added to {repo}. Processing has started; it appears in the Forest Name "
-                       "list when done (satellite-only sites after the satellite run, usually within the hour).")
+            st.session_state["pending_site"] = {"slug": slug, "title": title, "source": source,
+                                                "from": int(sat_from)}
+            track_new_site()
         except Exception as e:
             st.error(f"Could not save the site to GitHub: {github_error(e, repo)} Use the download below instead.")
             token = None
