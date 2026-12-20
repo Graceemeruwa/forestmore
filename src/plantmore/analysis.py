@@ -29,7 +29,9 @@ import numpy as np
 STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 BANDS = ["B02", "B03", "B04", "B08", "B11", "B12"]
 SCL_KEEP = (4, 5, 6, 7, 11)          # vegetation, bare, water, unclassified, snow: not cloud or shadow
-MAX_HA = 20000                       # keep a job within the free runner's time
+MAX_HA = 250000                      # keep a job within the free runner's memory and time
+# pixel size by area: 10 m up to 20,000 ha, then 20 m, then 30 m (Sentinel-2 averaged to the coarser grid)
+RES_STEPS = [(20000, 10.0), (80000, 20.0), (MAX_HA, 30.0)]
 MAX_SCENES = 15
 
 # ESA WorldCover classes -> name, colour
@@ -135,7 +137,9 @@ def composite(boundary, center: str, transform, shape, crs, days: int = 45, log=
     bbox = list(boundary.to_crs(4326).total_bounds)
     items = list(cat.search(collections=["sentinel-2-l2a"], bbox=bbox, datetime=f"{start}/{end}",
                             query={"eo:cloud_cover": {"lt": 60}}).items())
-    items = sorted(items, key=lambda it: it.properties.get("eo:cloud_cover", 100))[:MAX_SCENES]
+    n_px = shape[0] * shape[1]
+    keep = MAX_SCENES if n_px <= 2_500_000 else 8          # large grids: fewer scenes to stay within memory
+    items = sorted(items, key=lambda it: it.properties.get("eo:cloud_cover", 100))[:keep]
     log(f"{center}: {len(items)} scenes in {start}..{end}")
     stacks = {b: [] for b in BANDS}
     for it in items:
@@ -147,7 +151,8 @@ def composite(boundary, center: str, transform, shape, crs, days: int = 45, log=
             base = it.properties.get("s2:processing_baseline") or "0"
             off = 1000 if base >= "04.00" else 0
             for b in BANDS:
-                a = _warp(it.assets[b].href, transform, shape, crs, resampling="bilinear")
+                a = _warp(it.assets[b].href, transform, shape, crs,
+                          resampling="bilinear" if abs(transform.a) <= 10 else "average")
                 a = (a - off) / 10000.0
                 a[~clear | (a <= 0)] = np.nan
                 stacks[b].append(a)
@@ -329,12 +334,28 @@ MCA_COLORS = ["#d7191c", "#fdae61", "#ffffbf", "#a6d96a", "#1a9641"]   # low (re
 
 # ---------------------------------------------------------------- run a job
 
+WDPA_URL = "https://services5.arcgis.com/Mj0hjvkNtV7NRhA7/arcgis/rest/services/WDPA_v0/FeatureServer/1/query"
+
+
+def wdpa_geojson(site_id: int) -> str:
+    """Boundary of one protected area from the WDPA (UNEP-WCMC public ArcGIS service), as GeoJSON in WGS 84."""
+    import urllib.parse
+    import urllib.request
+
+    q = urllib.parse.urlencode({"where": f"site_id = {int(site_id)}", "outFields": "site_id,name", "outSR": 4326,
+                                "returnGeometry": "true", "f": "geojson"})
+    with urllib.request.urlopen(f"{WDPA_URL}?{q}", timeout=60) as r:
+        return r.read().decode()
+
+
 def load_job(path) -> tuple[dict, object]:
     import geopandas as gpd
     import yaml
 
     p = Path(path)
     job = yaml.safe_load(p.read_text())
+    if not p.with_suffix(".geojson").exists() and job.get("wdpa_id"):
+        p.with_suffix(".geojson").write_text(wdpa_geojson(int(job["wdpa_id"])))
     b = gpd.read_file(p.with_suffix(".geojson"))
     return job, b[b.geometry.notna()].dissolve()
 
@@ -359,17 +380,20 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
     steps = ["boundary"] + [f"imagery {y}" for y in years] + procs + ["report"]
     k = 0
     _status(out, "boundary", k, len(steps))
-    transform, shape, crs = site_grid_10m(boundary)
-    ha = float(boundary.to_crs(crs).area.sum() / 1e4)
+    from .s2 import utm_crs
+
+    ha = float(boundary.to_crs(utm_crs(boundary)).area.sum() / 1e4)
     if ha > MAX_HA:
         raise RuntimeError(f"the area is {ha:,.0f} ha; the limit is {MAX_HA:,} ha")
+    res = next(r for lim, r in RES_STEPS if ha <= lim)
+    transform, shape, crs = site_grid_10m(boundary, res=res)
     inside = geometry_mask(list(boundary.to_crs(crs).geometry), out_shape=shape, transform=transform, invert=True)
     px = abs(transform.a * transform.e) / 1e4
     boundary.to_crs(4326).to_file(out / "boundary.geojson", driver="GeoJSON")
     b4 = boundary.to_crs(4326).total_bounds
     summary = {"id": job.get("id"), "title": job.get("title"), "area_ha": round(ha, 1), "years": years,
                "processes": procs, "crs": str(crs), "bounds": [[float(b4[1]), float(b4[0])], [float(b4[3]), float(b4[2])]],
-               "res_m": 10, "outputs": {}, "numbers": {}}
+               "res_m": res, "outputs": {}, "numbers": {}}
     cat = catalog or _catalog()
     comps, ixs = {}, {}
     for y in years:
@@ -454,7 +478,7 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
         if any(c in spec for c in ("slope", "elevation")):
             el = dem(boundary, transform, shape, crs, catalog=cat)
             layers["elevation"] = el
-            layers["slope"] = slope_deg(el, 10.0)
+            layers["slope"] = slope_deg(el, res)
         if labels is None and any(c in spec for c in ("dist_water", "dist_built")):
             labels = worldcover(boundary, transform, shape, crs, catalog=cat)
         lc = cls.get(last, labels)
@@ -464,7 +488,7 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
             sources["dist_built"] |= lc == 50
         for name, src in sources.items():
             src = np.nan_to_num(src).astype(bool)
-            layers[name] = (ndi.distance_transform_edt(~src) * 10.0).astype("float32") if src.any() else \
+            layers[name] = (ndi.distance_transform_edt(~src) * res).astype("float32") if src.any() else \
                 np.full(shape, np.nan, "float32")
         excl_names = set(job.get("mca", {}).get("exclude", []))
         excluded = np.zeros(shape, bool)

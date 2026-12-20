@@ -2415,8 +2415,10 @@ def new_analysis_form():
                                                                     "fill": False}).add_to(m)
         m.fit_bounds([[y0, x0], [y1, x1]])
         show_map(m, key="an-preview", height=320)
-        (st.success if ha <= AN.MAX_HA else st.error)(
-            f"Boundary: {ha:,.1f} ha" + ("" if ha <= AN.MAX_HA else f" (the limit is {AN.MAX_HA:,} ha)"))
+        res = next((r for lim, r in AN.RES_STEPS if ha <= lim), None)
+        (st.success if res else st.error)(
+            f"Boundary: {ha:,.1f} ha" + (f", processed at {res:.0f} m pixels" if res else
+                                         f" (the limit is {AN.MAX_HA:,} ha)"))
 
     this_year = pd.Timestamp.today().year
     last = this_year if pd.Timestamp.today() >= pd.Timestamp(f"{this_year}-10-31") else this_year - 1
@@ -2495,7 +2497,7 @@ def analysis_results():
     out, s = names[pick]
     n = s["numbers"]
     c = st.columns(4)
-    c[0].metric("Area", f"{s['area_ha']:,.0f} ha")
+    c[0].metric("Area", f"{s['area_ha']:,.0f} ha", help=f"Processed at {s.get('res_m', 10):.0f} m pixels")
     c[1].metric("Years", ", ".join(map(str, s["years"])))
     c[2].metric("Sentinel-2 images used", " + ".join(str(n.get(f"scenes_{y}", "-")) for y in s["years"]))
     if f"mean_ndvi_{s['years'][-1]}" in n:

@@ -1,0 +1,12 @@
+id: test-omo
+title: Omo Forest Reserve (WDPA example)
+wdpa_id: 36820
+years: [2019, 2025]
+processes: [indices, lulc, accuracy, change, mca]
+mca:
+  criteria:
+    slope: {weight: 1, direction: lower}
+    ndvi: {weight: 2, direction: higher}
+    dist_water: {weight: 1, direction: lower}
+    dist_built: {weight: 1, direction: higher}
+  exclude: [Water, Built-up]
