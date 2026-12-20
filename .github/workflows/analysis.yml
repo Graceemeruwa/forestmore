@@ -1,0 +1,51 @@
+name: image analysis
+
+# Runs the jobs that the app's Image analysis tab saves in analysis_jobs/ (one YAML + one boundary per job).
+# Results go to results/analysis/<job id>/; status.json is pushed about every minute so the app can show progress.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "analysis_jobs/**"
+      - "src/plantmore/analysis.py"
+      - ".github/workflows/analysis.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: analysis
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -q -e ".[geo,satellite]"
+      - name: run pending jobs
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          push() { git add -f "$1" >/dev/null 2>&1; git commit -qm "$2" >/dev/null 2>&1 && { git pull -q --rebase -X theirs && git push -q; } || true; }
+          for j in analysis_jobs/*.yaml; do
+            [ -f "$j" ] || continue
+            id=$(basename "$j" .yaml); out="results/analysis/$id"
+            if [ -f "$out/status.json" ] && grep -q '"state": "done"' "$out/status.json"; then continue; fi
+            echo "== job $id"
+            mkdir -p "$out"
+            echo '{"state": "running", "step": "starting", "done": 0, "total": 1}' > "$out/status.json"
+            push "$out/status.json" "Analysis $id: started"
+            ( while sleep 60; do push "$out/status.json" "Analysis $id: progress"; done ) &
+            beat=$!
+            python -m plantmore.analysis "$j" --results results/analysis 2>&1 | tee "$out/log.txt" || true
+            kill $beat 2>/dev/null || true
+            push "$out" "Analysis $id: results"
+          done
