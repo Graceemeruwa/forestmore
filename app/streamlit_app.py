@@ -2603,9 +2603,27 @@ def page_analysis():
     st.subheader("Image analysis")
     st.caption("Automatic processing of free satellite images (Sentinel-2, ESA WorldCover, Copernicus DEM) for any "
                "boundary: indices, land use / land cover with accuracy, change and multi-criteria analysis.")
-    t1, t2 = st.tabs(["Results", "New analysis"])
+    t1, t2, t3 = st.tabs(["Results", "New analysis", "How it works"])
     with t2:
         new_analysis_form()
+    with t3:
+        st.markdown("""
+- **Boundary**: uploaded by the user, or taken from the World Database on Protected Areas (WDPA, UNEP-WCMC).
+- **Images**: Sentinel-2 L2A, one composite per year: the median of cloud-free looks within 45 days of mid-December
+  (dry season) or mid-July (rainy season). Pixel size 10 m up to 20,000 ha, 20 m up to 80,000 ha, 30 m above.
+- **Indices**: NDVI (greenness), MNDWI (water), NDBI (built-up), BSI (bare soil).
+- **Land use / land cover**: Random Forest (200 trees) on the six Sentinel-2 bands and four indices, trained on a
+  stratified random sample of ESA WorldCover 2021 classes within the area.
+- **Accuracy**: overall accuracy, kappa, user's and producer's accuracy on 30% of the sample points held out from
+  training. For an accuracy assessment against ground truth, label the downloadable points (50 per class) and upload
+  them: the app returns area-weighted accuracy (Olofsson et al. 2014).
+- **Change**: land cover transition matrix (ha) and NDVI difference between the first and last year.
+- **Multi-criteria analysis**: weighted linear combination of criteria scaled 0 to 1 within the area (slope and
+  elevation from the Copernicus DEM GLO-30; NDVI; distance to water and to built-up areas), with land covers chosen
+  as constraints left out. Scores are grouped into five classes.
+- **Processing** runs on GitHub Actions; a job takes about 2 minutes for a small site and up to about an hour for
+  a large reserve.
+""")
     with t1:
         analysis_results()
 
