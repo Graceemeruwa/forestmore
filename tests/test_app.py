@@ -311,7 +311,7 @@ def test_satellite_only_site(tmp_path, monkeypatch):
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     assert at.sidebar.radio[0].options == ["Overview", "Vegetation indices", "Change analysis", "Downloads",
-                                           "Add a site", "About and methods"]
+                                           "Image analysis", "Add a site", "About and methods"]
     labels = [m.label for m in at.metric]
     assert labels[:4] == ["Satellite NDVI Dec 2026", "Dense vegetation Dec 2026", "Moderate vegetation Dec 2026",
                           "Water Dec 2026"], labels
@@ -384,3 +384,31 @@ def test_add_site_needs_password():
     assert a.error and not [w for w in a.radio if w.key == "add-source"]
     [t for t in a.text_input if t.key == "add-site-pw"][0].set_value("s3cret").run()
     assert [w for w in a.radio if w.key == "add-source"]
+
+
+def test_image_analysis_page(tmp_path, monkeypatch):
+    """Results of a finished job are shown; starting a new one needs the password."""
+    import json
+
+    out = tmp_path / "analysis" / "demo-1"
+    out.mkdir(parents=True)
+    (out / "summary.json").write_text(json.dumps({
+        "id": "demo-1", "title": "Demo", "area_ha": 10.0, "years": [2025], "processes": ["lulc"],
+        "bounds": [[7.4, 3.8], [7.5, 3.9]], "outputs": {},
+        "numbers": {"scenes_2025": 5, "lulc_ha_2025": {"Tree cover": 6.0, "Grassland": 4.0},
+                    "agreement_2025": {"overall_pct": 90.0, "kappa": 0.8, "test_points": 50,
+                                       "users_pct": {"Tree cover": 92.0, "Grassland": 88.0},
+                                       "producers_pct": {"Tree cover": 90.0, "Grassland": 89.0}}}}))
+    root = Path(APP).parents[1]
+    for p in (root / "results").iterdir():
+        if p.name != "analysis":
+            (tmp_path / p.name).symlink_to(p)
+    monkeypatch.setenv("GEOFOREST_RESULTS", str(tmp_path))
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.secrets["upload_password"] = "test"
+    at.run()
+    at.sidebar.radio[0].set_value("Image analysis").run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "Area" in [m.label for m in at.metric]
+    assert any("90.0% overall" in c.value for c in at.caption)
+    assert any(t.label == "Password" for t in at.text_input)
