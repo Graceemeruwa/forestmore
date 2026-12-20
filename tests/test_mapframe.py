@@ -1,4 +1,6 @@
-import folium
+import pytest
+
+folium = pytest.importorskip("folium")   # the app's map library; not installed in the light CI run
 
 from plantmore import mapframe as F
 
