@@ -1,0 +1,514 @@
+{
+ "id": "test-awba",
+ "title": "Test run - Awba Dam Watershed",
+ "area_ha": 32.8,
+ "years": [
+  2021,
+  2025
+ ],
+ "processes": [
+  "indices",
+  "lulc",
+  "accuracy",
+  "change",
+  "mca"
+ ],
+ "crs": "EPSG:32631",
+ "bounds": [
+  [
+   7.437292376478988,
+   3.886487890128354
+  ],
+  [
+   7.444460615447325,
+   3.894183485036005
+  ]
+ ],
+ "res_m": 10,
+ "outputs": {
+  "ndvi_2021": {
+   "tif": "ndvi_2021.tif",
+   "png": "ndvi_2021.png",
+   "label": "NDVI 2021",
+   "legend": {
+    "min": 0,
+    "max": 0.8,
+    "colors": [
+     "#a50026",
+     "#f46d43",
+     "#fee08b",
+     "#d9ef8b",
+     "#66bd63",
+     "#006837"
+    ]
+   }
+  },
+  "mndwi_2021": {
+   "tif": "mndwi_2021.tif",
+   "png": "mndwi_2021.png",
+   "label": "MNDWI 2021",
+   "legend": {
+    "min": -0.6,
+    "max": 0.4,
+    "colors": [
+     "#f7fbff",
+     "#6baed6",
+     "#08306b"
+    ]
+   }
+  },
+  "ndbi_2021": {
+   "tif": "ndbi_2021.tif",
+   "png": "ndbi_2021.png",
+   "label": "NDBI 2021",
+   "legend": {
+    "min": -0.4,
+    "max": 0.2,
+    "colors": [
+     "#ffffcc",
+     "#fd8d3c",
+     "#800026"
+    ]
+   }
+  },
+  "bsi_2021": {
+   "tif": "bsi_2021.tif",
+   "png": "bsi_2021.png",
+   "label": "BSI 2021",
+   "legend": {
+    "min": -0.3,
+    "max": 0.2,
+    "colors": [
+     "#ffffe5",
+     "#ec7014",
+     "#662506"
+    ]
+   }
+  },
+  "ndvi_2025": {
+   "tif": "ndvi_2025.tif",
+   "png": "ndvi_2025.png",
+   "label": "NDVI 2025",
+   "legend": {
+    "min": 0,
+    "max": 0.8,
+    "colors": [
+     "#a50026",
+     "#f46d43",
+     "#fee08b",
+     "#d9ef8b",
+     "#66bd63",
+     "#006837"
+    ]
+   }
+  },
+  "mndwi_2025": {
+   "tif": "mndwi_2025.tif",
+   "png": "mndwi_2025.png",
+   "label": "MNDWI 2025",
+   "legend": {
+    "min": -0.6,
+    "max": 0.4,
+    "colors": [
+     "#f7fbff",
+     "#6baed6",
+     "#08306b"
+    ]
+   }
+  },
+  "ndbi_2025": {
+   "tif": "ndbi_2025.tif",
+   "png": "ndbi_2025.png",
+   "label": "NDBI 2025",
+   "legend": {
+    "min": -0.4,
+    "max": 0.2,
+    "colors": [
+     "#ffffcc",
+     "#fd8d3c",
+     "#800026"
+    ]
+   }
+  },
+  "bsi_2025": {
+   "tif": "bsi_2025.tif",
+   "png": "bsi_2025.png",
+   "label": "BSI 2025",
+   "legend": {
+    "min": -0.3,
+    "max": 0.2,
+    "colors": [
+     "#ffffe5",
+     "#ec7014",
+     "#662506"
+    ]
+   }
+  },
+  "lulc_2021": {
+   "tif": "lulc_2021.tif",
+   "png": "lulc_2021.png",
+   "label": "Land cover 2021",
+   "legend": {
+    "Tree cover": "#006400",
+    "Shrubland": "#ffbb22",
+    "Grassland": "#ffff4c",
+    "Built-up": "#fa0000",
+    "Bare / sparse vegetation": "#b4b4b4",
+    "Herbaceous wetland": "#0096a0"
+   }
+  },
+  "lulc_2025": {
+   "tif": "lulc_2025.tif",
+   "png": "lulc_2025.png",
+   "label": "Land cover 2025",
+   "legend": {
+    "Tree cover": "#006400",
+    "Shrubland": "#ffbb22",
+    "Grassland": "#ffff4c",
+    "Built-up": "#fa0000",
+    "Bare / sparse vegetation": "#b4b4b4",
+    "Herbaceous wetland": "#0096a0"
+   }
+  },
+  "points_to_label": {
+   "csv": "points_to_label.csv",
+   "kml": "points_to_label.kml",
+   "year": 2025,
+   "n": 277
+  },
+  "ndvi_change_2021_2025": {
+   "tif": "ndvi_change_2021_2025.tif",
+   "png": "ndvi_change_2021_2025.png",
+   "label": "NDVI change 2021 to 2025",
+   "legend": {
+    "min": -0.3,
+    "max": 0.3,
+    "colors": [
+     "#a50026",
+     "#fdae61",
+     "#ffffbf",
+     "#a6d96a",
+     "#006837"
+    ]
+   }
+  },
+  "lulc_change_2021_2025": {
+   "tif": "lulc_change_2021_2025.tif",
+   "png": "lulc_change_2021_2025.png",
+   "label": "Land cover changed 2021 to 2025 (new class shown)",
+   "legend": null
+  },
+  "mca_score": {
+   "tif": "mca_score.tif",
+   "png": "mca_score.png",
+   "label": "Multi-criteria score (0 low to 1 high)",
+   "legend": {
+    "min": 0,
+    "max": 1,
+    "colors": [
+     "#d7191c",
+     "#fdae61",
+     "#ffffbf",
+     "#a6d96a",
+     "#1a9641"
+    ]
+   }
+  },
+  "criterion_ndvi": {
+   "tif": "criterion_ndvi.tif",
+   "png": null,
+   "label": "criterion_ndvi",
+   "legend": null
+  },
+  "criterion_slope": {
+   "tif": "criterion_slope.tif",
+   "png": null,
+   "label": "criterion_slope",
+   "legend": null
+  },
+  "criterion_dist_water": {
+   "tif": "criterion_dist_water.tif",
+   "png": null,
+   "label": "criterion_dist_water",
+   "legend": null
+  }
+ },
+ "numbers": {
+  "scenes_2021": 12,
+  "scenes_2025": 12,
+  "mean_ndvi_2021": 0.513,
+  "mean_ndvi_2025": 0.68,
+  "lulc_ha_2021": {
+   "Tree cover": 24.9,
+   "Shrubland": 0.7,
+   "Grassland": 5.3,
+   "Built-up": 0.8,
+   "Bare / sparse vegetation": 0.3,
+   "Herbaceous wetland": 0.9
+  },
+  "agreement_2021": {
+   "overall_pct": 83.0,
+   "kappa": 0.72,
+   "test_points": 371,
+   "train_points": 788,
+   "users_pct": {
+    "Tree cover": 84.3,
+    "Shrubland": 66.7,
+    "Grassland": 85.2,
+    "Built-up": 75.0,
+    "Bare / sparse vegetation": 100.0,
+    "Herbaceous wetland": 67.9
+   },
+   "producers_pct": {
+    "Tree cover": 90.7,
+    "Shrubland": 40.0,
+    "Grassland": 82.0,
+    "Built-up": 40.0,
+    "Bare / sparse vegetation": 57.1,
+    "Herbaceous wetland": 82.6
+   },
+   "classes": [
+    "Tree cover",
+    "Shrubland",
+    "Grassland",
+    "Built-up",
+    "Bare / sparse vegetation",
+    "Herbaceous wetland"
+   ],
+   "confusion": [
+    [
+     166,
+     2,
+     13,
+     2,
+     0,
+     0
+    ],
+    [
+     6,
+     4,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     17,
+     0,
+     109,
+     0,
+     0,
+     7
+    ],
+    [
+     8,
+     0,
+     1,
+     6,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0,
+     4,
+     2
+    ],
+    [
+     0,
+     0,
+     4,
+     0,
+     0,
+     19
+    ]
+   ],
+   "importance": {
+    "B02": 0.063,
+    "B03": 0.075,
+    "B04": 0.082,
+    "B08": 0.112,
+    "B11": 0.137,
+    "B12": 0.156,
+    "NDVI": 0.103,
+    "MNDWI": 0.166,
+    "NDBI": 0.05,
+    "BSI": 0.056
+   }
+  },
+  "lulc_ha_2025": {
+   "Tree cover": 25.4,
+   "Shrubland": 0.5,
+   "Grassland": 4.8,
+   "Built-up": 0.8,
+   "Bare / sparse vegetation": 0.3,
+   "Herbaceous wetland": 1.0
+  },
+  "agreement_2025": {
+   "overall_pct": 83.6,
+   "kappa": 0.73,
+   "test_points": 371,
+   "train_points": 788,
+   "users_pct": {
+    "Tree cover": 85.1,
+    "Shrubland": 75.0,
+    "Grassland": 86.5,
+    "Built-up": 100.0,
+    "Bare / sparse vegetation": 50.0,
+    "Herbaceous wetland": 60.0
+   },
+   "producers_pct": {
+    "Tree cover": 93.4,
+    "Shrubland": 30.0,
+    "Grassland": 82.0,
+    "Built-up": 60.0,
+    "Bare / sparse vegetation": 42.9,
+    "Herbaceous wetland": 65.2
+   },
+   "classes": [
+    "Tree cover",
+    "Shrubland",
+    "Grassland",
+    "Built-up",
+    "Bare / sparse vegetation",
+    "Herbaceous wetland"
+   ],
+   "confusion": [
+    [
+     171,
+     1,
+     10,
+     0,
+     0,
+     1
+    ],
+    [
+     7,
+     3,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     17,
+     0,
+     109,
+     0,
+     1,
+     6
+    ],
+    [
+     6,
+     0,
+     0,
+     9,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     0,
+     3,
+     3
+    ],
+    [
+     0,
+     0,
+     6,
+     0,
+     2,
+     15
+    ]
+   ],
+   "importance": {
+    "B02": 0.06,
+    "B03": 0.076,
+    "B04": 0.081,
+    "B08": 0.082,
+    "B11": 0.165,
+    "B12": 0.16,
+    "NDVI": 0.101,
+    "MNDWI": 0.155,
+    "NDBI": 0.058,
+    "BSI": 0.062
+   }
+  },
+  "transition_ha": {
+   "from": 2021,
+   "to": 2025,
+   "matrix": {
+    "Tree cover": {
+     "Tree cover": 24.3,
+     "Shrubland": 0.1,
+     "Grassland": 0.2,
+     "Built-up": 0.2,
+     "Bare / sparse vegetation": 0.0,
+     "Herbaceous wetland": 0.0
+    },
+    "Shrubland": {
+     "Tree cover": 0.3,
+     "Shrubland": 0.4,
+     "Grassland": 0.0,
+     "Built-up": 0.0,
+     "Bare / sparse vegetation": 0.0,
+     "Herbaceous wetland": 0.0
+    },
+    "Grassland": {
+     "Tree cover": 0.7,
+     "Shrubland": 0.0,
+     "Grassland": 4.5,
+     "Built-up": 0.0,
+     "Bare / sparse vegetation": 0.0,
+     "Herbaceous wetland": 0.0
+    },
+    "Built-up": {
+     "Tree cover": 0.2,
+     "Shrubland": 0.0,
+     "Grassland": 0.0,
+     "Built-up": 0.6,
+     "Bare / sparse vegetation": 0.0,
+     "Herbaceous wetland": 0.0
+    },
+    "Bare / sparse vegetation": {
+     "Tree cover": 0.0,
+     "Shrubland": 0.0,
+     "Grassland": 0.0,
+     "Built-up": 0.0,
+     "Bare / sparse vegetation": 0.3,
+     "Herbaceous wetland": 0.0
+    },
+    "Herbaceous wetland": {
+     "Tree cover": 0.0,
+     "Shrubland": 0.0,
+     "Grassland": 0.0,
+     "Built-up": 0.0,
+     "Bare / sparse vegetation": 0.0,
+     "Herbaceous wetland": 0.9
+    }
+   }
+  },
+  "changed_ha": 1.8,
+  "mca_weights": {
+   "slope": 0.333,
+   "ndvi": 0.333,
+   "dist_water": 0.333
+  },
+  "mca_excluded": [
+   "Built-up",
+   "Water"
+  ],
+  "mca_class_ha": {
+   "Very high": 18.0,
+   "High": 13.2,
+   "Moderate": 0.7,
+   "Low": 0.1,
+   "Very low": 0.0
+  },
+  "mca_excluded_ha": 0.8
+ }
+}
