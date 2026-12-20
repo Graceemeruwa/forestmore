@@ -203,3 +203,47 @@ def test_merge_results_with_and_without_site_boundary(tmp_path):
     assert ba == pytest.approx(256, rel=0.1) and bb == pytest.approx(25, rel=0.01)
     assert json.loads((results / "b" / "site.json").read_text())["title"] == "Site B"
     assert len(json.loads((results / "a" / "flights.json").read_text())) == 1
+
+
+def test_delete_site_builds_one_commit_without_the_site():
+    import io
+    import json as _json
+
+    calls = []
+    tree = {"truncated": False, "tree": [
+        {"path": "app/x.py", "mode": "100644", "type": "blob", "sha": "a"},
+        {"path": "sites/baasi/site.yaml", "mode": "100644", "type": "blob", "sha": "b"},
+        {"path": "results/baasi/satellite/2026-12/s2_ndvi.tif", "mode": "100644", "type": "blob", "sha": "c"},
+        {"path": "results/baasi-two/site.json", "mode": "100644", "type": "blob", "sha": "d"},
+        {"path": "results", "mode": "040000", "type": "tree", "sha": "t"}]}
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req):
+        calls.append((req.get_method(), req.full_url, req.data))
+        u = req.full_url
+        if "/git/ref/heads/" in u:
+            out = {"object": {"sha": "head"}}
+        elif "/git/commits/head" in u:
+            out = {"tree": {"sha": "tree0"}}
+        elif "recursive=1" in u:
+            out = tree
+        elif u.endswith("/git/trees"):
+            out = {"sha": "tree1"}
+        elif u.endswith("/git/commits"):
+            out = {"sha": "commit1"}
+        else:
+            out = {}
+        return R(_json.dumps(out).encode())
+
+    assert S.delete_site("baasi", "o/r", "t", opener=opener) == 2
+    posted = _json.loads([c for c in calls if c[1].endswith("/git/trees")][0][2])
+    assert [e["path"] for e in posted["tree"]] == ["app/x.py", "results/baasi-two/site.json"]
+    assert calls[-1][0] == "PATCH"
+    with pytest.raises(ValueError):
+        S.delete_site("../awba", "o/r", "t", opener=opener)

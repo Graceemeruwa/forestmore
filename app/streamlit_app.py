@@ -73,7 +73,7 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         }
 SAT_PAGES = ["Overview", "Vegetation indices", "Change analysis", "Add a site", "About and methods"]
 PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Downloads", "Accuracy labelling", "Add a site", "About and methods"]
+         "Planting planner", "Downloads", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
@@ -117,7 +117,7 @@ def site_title(key: str) -> str:
     p = RESULTS / key / "site.json"
     if p.exists():
         try:
-            return _json.loads(p.read_text()).get("title") or key
+            return _json.loads(p.read_text()).get("title") or key.replace("-", " ").title()
         except ValueError:
             pass
     return SITE_NAMES.get(key, key)
@@ -836,15 +836,15 @@ def kpis(f=None):
 
 def compare_slider(fa, fb, height=560):
     """Two drone images stacked; drag the handle to slide between them."""
-    import base64
-    import io
-
-    from PIL import Image
-
     a_url, _ = get_rgb_overlay(site_key, fa, site, f"{site_key}-{fa}-{boundary_name}")
     b_url, _ = get_rgb_overlay(site_key, fb, site, f"{site_key}-{fb}-{boundary_name}")
-    w, h = Image.open(io.BytesIO(base64.b64decode(a_url.split(",", 1)[1]))).size
-    la, lb = label(fa).split(" (")[0], label(fb).split(" (")[0]
+    compare_images(a_url, b_url, label(fa).split(" (")[0], label(fb).split(" (")[0], height,
+                   f"Left: {label(fb)}. Right: {label(fa)}. Drag the handle (or tap anywhere on the image) to slide "
+                   "between the two flights.")
+
+
+def compare_images(a_url, b_url, la, lb, height=560, note=""):
+    """Image b on the left, image a on the right; drag the handle to slide between them."""
     html = f"""
 <style>
   body {{ margin: 0; font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif; }}
@@ -888,8 +888,8 @@ def compare_slider(fa, fb, height=560):
 }})();
 </script>"""
     st.components.v1.html(html, height=height + 4)
-    st.markdown(f'<p class="pm-note">Left: {label(fb)}. Right: {label(fa)}. Drag the handle (or tap anywhere on '
-                'the image) to slide between the two flights.</p>', unsafe_allow_html=True)
+    if note:
+        st.markdown(f'<p class="pm-note">{note}</p>', unsafe_allow_html=True)
 
 
 def map_tabs():
@@ -1651,6 +1651,62 @@ def github_error(e, repo: str) -> str:
     return f"{type(e).__name__}: {e}"
 
 
+def _upload_password():
+    try:
+        for k in ("upload_password", "UPLOAD_PASSWORD", "add_site_password"):
+            if k in st.secrets:
+                return str(st.secrets[k])
+        app = st.secrets.get("app") if hasattr(st.secrets, "get") else None
+        if hasattr(app, "get") and app.get("upload_password"):
+            return str(app.get("upload_password"))
+    except Exception:
+        pass
+    return None
+
+
+def add_site_unlocked() -> bool:
+    """Adding a site needs the password set in the app's secrets (upload_password). Viewing needs none."""
+    import hmac
+
+    if st.session_state.get("can_add"):
+        return True
+    pw = _upload_password()
+    if not pw:
+        st.info("Adding sites is switched off for this app. Contact the GeoForest team to add a site.")
+        return False
+    st.markdown("Adding a site starts processing on the project's servers, so it needs the team's password.")
+    typed = st.text_input("Password", type="password", key="add-site-pw")
+    if typed:
+        if hmac.compare_digest(typed.encode(), pw.encode()):
+            st.session_state["can_add"] = True
+            st.rerun()
+        st.error("Wrong password.")
+    return False
+
+
+def remove_site_form():
+    from plantmore.sites import delete_site
+
+    removable = [k for k in sites if k != DEFAULT_SITE]
+    if not removable:
+        st.caption("No added sites to remove.")
+        return
+    key = st.selectbox("Site to remove", removable, format_func=site_title, key="rm-site")
+    st.warning(f"This deletes {site_title(key)} and all its maps and results from the project. It cannot be undone "
+               "here (the project's history on GitHub keeps a copy).")
+    typed = st.text_input(f"Type {key} to confirm", key="rm-confirm")
+    if st.button("Remove site", type="primary", disabled=typed.strip() != key, key="rm-go"):
+        token, repo, problem = github_settings()
+        if problem or not token:
+            st.error(problem or "No GitHub token in the app's secrets.")
+            return
+        try:
+            n = delete_site(key, repo, token)
+            st.success(f"{site_title(key)} removed ({n} files). It disappears from the Forest Name list within a minute.")
+        except Exception as e:
+            st.error(f"Could not remove the site: {github_error(e, repo)}")
+
+
 def track_new_site(max_minutes: int = 25):
     """Progress bar for a site just added: one step per satellite map as each is saved to the repository."""
     import time
@@ -1691,8 +1747,12 @@ def page_add_site():
     from plantmore.sites import commit_files, package_zip, parse_drive_link, site_files
 
     st.subheader("Add a site")
+    if not add_site_unlocked():
+        return
     if st.session_state.get("pending_site"):
         track_new_site()
+    with st.expander("Remove a site"):
+        remove_site_form()
     st.markdown("Add another forest site. Choose what you have: drone images, a boundary for satellite monitoring, "
                 "or both. Processing runs automatically on GitHub, then the site appears in the Forest Name list.")
     SOURCES = {"Drone images only": "drone", "Satellite only (boundary, no drone images)": "satellite",
@@ -2038,8 +2098,8 @@ def sat_vegetated(month: str):
 def page_sat_overview():
     months = ndvi_months()
     if not months:
-        st.info("The satellite maps for this site are being made. They are added automatically by the weekly "
-                "satellite update (one map per dry season); check back after the next run.")
+        st.info("The satellite maps for this site are being made. They are added automatically, one per dry season; "
+                "check back shortly.")
         return
     first, last = months[0], months[-1]
     v0, vl = mean_ndvi(first), mean_ndvi(last)
@@ -2047,15 +2107,38 @@ def page_sat_overview():
     c = st.columns(4)
     c[0].metric(f"Satellite NDVI {short(last)}", "-" if vl is None else f"{vl:.2f}",
                 None if v0 is None or vl is None or first == last else f"{vl - v0:+.2f} since {short(first)}",
-                help="Mean NDVI of the site's land, Sentinel-2 (10 m), dry season.")
+                help="Average NDVI of the site's land, dry season. 0 = bare ground, about 0.8 = dense green leaves.")
     c[1].metric(f"Vegetation {short(last)}", f"{gl[0]:.1f} ha",
                 None if first == last else f"{gl[0] - g0[0]:+.1f} ha since {short(first)}",
                 help=f"10 m pixels with NDVI of {DEFAULT_VEG_NDVI} or more.")
     c[2].metric(f"Vegetation share {short(last)}", f"{100 * gl[0] / gl[1]:.0f}%" if gl[1] else "-")
     c[3].metric(f"Water {short(last)}", "-" if gl[2] is None else f"{gl[2]:.1f} ha",
-                help="Open water from the satellite (MNDWI).")
-    dry_season_chart(months, title="Dry-season NDVI by year (satellite)")
-    ndvi_explorer("sat-overview")
+                help="Open water from the satellite.")
+    views = (["Slide to compare"] if first != last else []) + [f"NDVI {short(last)}"] + \
+            ([f"NDVI {short(first)}"] if first != last else [])
+    view = st.segmented_control("Map view", views, default=views[0], key="view-sat-overview",
+                                label_visibility="collapsed") or views[0]
+    if view == "Slide to compare":
+        na, nb = (get_ndvi(site_key, x, f"{site_key}-{boundary_name}") for x in (last, first))
+        a_url = ndvi_overlay(("ndvi", last, site_key, boundary_name), na[0], na[1])[0]
+        b_url = ndvi_overlay(("ndvi", first, site_key, boundary_name), nb[0], nb[1])[0]
+        compare_images(a_url, b_url, f"NDVI {short(last)}", f"NDVI {short(first)}", 520,
+                       f"Left: satellite NDVI {short(first)}. Right: {short(last)}. Drag the handle to compare "
+                       "(red = bare or dry, green = dense green vegetation).")
+    else:
+        mo = last if view == f"NDVI {short(last)}" else first
+        n = get_ndvi(site_key, mo, f"{site_key}-{boundary_name}")
+        m = base_map(None, 520)
+        add_overlay(m, ndvi_overlay(("ndvi", mo, site_key, boundary_name), n[0], n[1]), f"Satellite NDVI {short(mo)}",
+                    opacity=0.85)
+        add_sat_water(m, n[3], n[1])
+        add_boundary(m, boundary_gdf)
+        show_map(m, key=f"sat-ov-{mo}", height=520)
+    a, b = st.columns(2)
+    with a:
+        dry_season_chart(months, title="Dry-season NDVI by year (satellite)")
+    with b:
+        cover_donut(last)
 
 
 def page_sat_change():
@@ -2115,6 +2198,6 @@ else:
     {
         "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and species": page_trees,
         "Management zones": page_zones, "Planting planner": page_planner, "Vegetation indices": page_indices,
-        "Downloads": page_downloads, "Accuracy labelling": page_labelling, "Add a site": page_add_site, "About and methods": page_about,
+        "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
     }[page]()
 release_memory()

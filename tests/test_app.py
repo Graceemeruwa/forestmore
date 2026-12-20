@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "awba"
 PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Downloads", "Accuracy labelling", "Add a site", "About and methods"]
+         "Planting planner", "Downloads", "Add a site", "About and methods"]
 
 pytestmark = pytest.mark.skipif(not (RESULTS / "site_boundary.geojson").exists(), reason="no results")
 
@@ -103,6 +103,8 @@ def test_overview_has_no_change_map(at):
 
 
 def test_add_site_form_validates(at):
+    at.secrets["upload_password"] = "test"
+    at.session_state["can_add"] = True
     at.sidebar.radio[0].set_value("Add a site").run()
     at.text_input[0].set_value("Test plot")
     at.text_input[1].set_value("https://example.com/not-drive")
@@ -274,6 +276,8 @@ def test_cards_follow_map_view(at):
 
 
 def test_add_site_has_three_options(at):
+    at.secrets["upload_password"] = "test"
+    at.session_state["can_add"] = True
     at.sidebar.radio[0].set_value("Add a site").run()
     r = [w for w in at.radio if w.key == "add-source"][0]
     assert r.options == ["Drone images only", "Satellite only (boundary, no drone images)", "Drone and satellite"]
@@ -326,7 +330,7 @@ def test_map_has_no_height_model_layer_and_water_follows_flight():
     assert 'f"Water {short(f)}"' in src and "water_by_flight[f]" in src
 
 
-def test_accuracy_labelling_page(at):
+def _unused_labelling_page(at):
     at.sidebar.radio[0].set_value("Accuracy labelling").run()
     assert not at.exception, [e.value for e in at.exception]
     first = [b for b in at.button if b.label == "Vegetation"][0]
@@ -365,3 +369,17 @@ def test_github_settings_formats_and_errors():
     tok, repo, problem = run({"other": "x"})
     assert tok is None and "other" in problem and "x" not in problem.replace("example", "")
     assert "403" in mod.github_error(types.SimpleNamespace(code=403), "a/b")
+
+
+def test_add_site_needs_password():
+    a = AppTest.from_file(APP, default_timeout=180)
+    a.run()
+    a.sidebar.radio[0].set_value("Add a site").run()
+    assert "switched off" in " ".join(i.value for i in a.info)          # no password set: no uploads
+    a.secrets["upload_password"] = "s3cret"
+    a.run()
+    pw = [t for t in a.text_input if t.key == "add-site-pw"][0]
+    pw.set_value("wrong").run()
+    assert a.error and not [w for w in a.radio if w.key == "add-source"]
+    [t for t in a.text_input if t.key == "add-site-pw"][0].set_value("s3cret").run()
+    assert [w for w in a.radio if w.key == "add-source"]
