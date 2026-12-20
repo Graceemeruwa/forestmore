@@ -64,6 +64,11 @@ def main(argv=None):
     ch.add_argument("results", help="results folder of one site")
     ch.add_argument("--redo", action="store_true")
 
+    rf = sub.add_parser("rf-maps", help="Random Forest vegetation / no vegetation / water map for each labelled flight")
+    rf.add_argument("results", help="results folder of one site")
+    rf.add_argument("accuracy", help="accuracy folder of the site (labels_with_map_class.csv, strata_areas.csv)")
+    rf.add_argument("--no-accuracy", action="store_true", help="skip the cross-validated accuracy table")
+
     args = ap.parse_args(argv)
     if args.cmd == "process":
         from .process import export_app_layers, process_flight
@@ -135,6 +140,19 @@ def main(argv=None):
         from .chm import build
 
         print(json.dumps({"written": build(args.results, redo=args.redo)}))
+    elif args.cmd == "rf-maps":
+        import pandas as pd
+
+        from . import rf as RF
+
+        acc = Path(args.accuracy)
+        print(json.dumps(RF.rf_maps(args.results, acc / "labels_with_map_class.csv")))
+        if not args.no_accuracy:
+            sa = pd.read_csv(acc / "strata_areas.csv")
+            areas = {str(f): dict(zip(g["Class"], g["Map area (ha)"])) for f, g in sa.groupby("Flight")}
+            t = RF.cross_validate(args.results, acc / "labels_with_map_class.csv", areas)
+            t.to_csv(acc / "accuracy_results.csv", index=False)
+            print(t.to_string(index=False))
 
 
 if __name__ == "__main__":

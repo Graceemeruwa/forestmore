@@ -222,3 +222,14 @@ def test_pathways_are_not_plantable():
     p = S.plantable_area(cover, water, inside, res)
     assert not p[100, 104] and p[230, 180]
     assert S.pathways(S.plantable_area(cover, water, inside, res, drop_paths=False), res)[100, 104]
+
+
+def test_site_change_uses_random_forest_maps_when_present():
+    g = S.Grid(from_origin(0, 2, 1, 1), (2, 2), "EPSG:32631", 1.0)
+    site = S.Site(g, np.ones((2, 2), bool), ["a", "b"], {"a": np.full((2, 2), 80.0), "b": np.full((2, 2), 80.0)},
+                  {}, {}, np.zeros((2, 2), bool), {},
+                  rf={"a": np.array([[1, 0], [1, 255]], "uint8"), "b": np.array([[1, 1], [0, 0]], "uint8")})
+    land = np.ones((2, 2), bool)
+    c = S.site_change(site, "a", "b", land)
+    assert c[0, 0] == S.STABLE_VEG and c[0, 1] == S.BECAME_VEG and c[1, 0] == S.LOST_VEG and c[1, 1] == S.NODATA
+    assert S.vegetation_mask(site, "b", land).sum() == 2

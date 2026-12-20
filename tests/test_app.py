@@ -192,7 +192,7 @@ def test_change_page_three_rows(at):
     seg.set_value("Vegetation Nov 2022 to Dec 2026 (drone)").run()
     labels = [m.label for m in at.metric]
     assert labels[:3] == ["Vegetation Nov 2022", "Vegetation Dec 2024", "Vegetation Dec 2026"]
-    assert labels[3:7] == ["New vegetation", "Denser vegetation", "Lost vegetation", "Thinner vegetation"]
+    assert labels[3:5] == ["New vegetation", "Lost vegetation"]   # Random Forest maps: post-classification change
     df = at.dataframe[0].value
     assert list(df["Year"]) == ["Nov 2022", "Dec 2024", "Dec 2026"]
     assert list(df["Source"]) == ["Drone", "Satellite", "Drone"]

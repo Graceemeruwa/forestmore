@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -207,6 +207,29 @@ def vegetated(cover, land, res: float) -> np.ndarray:
     """Vegetated cells (green share of at least 50% over ~5 m)."""
     s = smoothed_share(cover, land, res)
     return np.isfinite(s) & (s >= VEG_SHARE_PCT)
+
+
+def vegetation_mask(site: "Site", flight: str, land: np.ndarray) -> np.ndarray:
+    """Vegetated land cells of one flight: the Random Forest map where there is one, else the green-share rule."""
+    if flight in site.rf:
+        return (site.rf[flight] == 1) & land
+    return vegetated(site.cover[flight], land, site.grid.res) & land
+
+
+def site_change(site: "Site", lo: str, hi: str, land: np.ndarray) -> np.ndarray:
+    """Vegetation change between two flights. With Random Forest maps for both: post-classification comparison
+    (new, lost, in both, in neither); otherwise the green-share rule with denser / thinner."""
+    if lo in site.rf and hi in site.rf:
+        a, b = site.rf[lo], site.rf[hi]
+        ok = land & (a != 255) & (b != 255)
+        va, vb = a == 1, b == 1
+        out = np.full(a.shape, NODATA, "uint8")
+        out[ok & ~va & ~vb] = NO_VEG
+        out[ok & ~va & vb] = BECAME_VEG
+        out[ok & va & ~vb] = LOST_VEG
+        out[ok & va & vb] = STABLE_VEG
+        return out
+    return vegetation_change(site.cover[lo], site.cover[hi], land, site.grid.res)
 
 
 # ---------------------------------------------------------------- plantable
@@ -431,6 +454,7 @@ class Site:
     water_by_flight: dict
     water: np.ndarray
     summaries: dict
+    rf: dict = field(default_factory=dict)   # flight -> Random Forest class (0 no veg, 1 veg, 2 water, 255 no data)
 
 
 def load_site(results_dir, boundary=None, res: float = 0.5) -> Site:
@@ -448,7 +472,7 @@ def load_site(results_dir, boundary=None, res: float = 0.5) -> Site:
         raise FileNotFoundError(f"no processed flights in {d}")
     grid = make_grid(boundary, res)
     inside = rasterize_boundary(boundary, grid)
-    cover, exg, wb, covered, summ = {}, {}, {}, [], {}
+    cover, exg, wb, covered, summ, rf = {}, {}, {}, [], {}, {}
     for f in flights:
         fd = d / f
         c = read_on_grid(fd / "green_cover_app.tif", grid, nodata=255)
@@ -462,8 +486,11 @@ def load_site(results_dir, boundary=None, res: float = 0.5) -> Site:
         wb[f] = water_from_rgb(rgb, res=res)
         covered.append(np.isfinite(c))
         summ[f] = json.loads((fd / "summary.json").read_text())
+        if (fd / "veg_class_rf.tif").exists():
+            k = read_on_grid(fd / "veg_class_rf.tif", grid, resampling="nearest", nodata=255)
+            rf[f] = np.where(np.isfinite(k) & inside, k, 255).astype("uint8")
     water = combine_water([wb[f] for f in flights], covered, res=res) & inside
-    return Site(grid, inside, flights, cover, exg, wb, water, summ)
+    return Site(grid, inside, flights, cover, exg, wb, water, summ, rf)
 
 
 def site_summary(site: Site, flight: str) -> dict:

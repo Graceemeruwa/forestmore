@@ -1004,7 +1004,7 @@ def class_legend(present):
 def drone_change(key: tuple, _site, fa: str, fb: str):
     lo, hi = sorted([fa, fb])
     land = _site.inside & ~_site.water
-    return S.vegetation_change(_site.cover[lo], _site.cover[hi], land, _site.grid.res)
+    return S.site_change(_site, lo, hi, land)
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
@@ -1026,8 +1026,10 @@ def drone_change_block(key: str, height: int = 520):
         st.info("Choose two different flights in the sidebar to see the change.")
         return
     cls = drone_change((site_key, boundary_name, lo, hi), site, lo, hi)
-    c = st.columns(4)
-    for col, (k, name, _) in zip(c, CHANGE_CLASSES):
+    rf_both = lo in site.rf and hi in site.rf
+    shown_cls = [x for x in CHANGE_CLASSES if not (rf_both and x[0] in (S.DENSER, S.THINNER))]
+    c = st.columns(len(shown_cls))
+    for col, (k, name, _) in zip(c, shown_cls):
         col.metric(name, f"{(cls == k).sum() * site.grid.cell_ha:.1f} ha")
     m = base_map(site, height)
     shown = drone_change_display(cls)
@@ -1036,9 +1038,12 @@ def drone_change_block(key: str, height: int = 520):
     add_boundary(m, boundary_gdf)
     show_map(m, key=f"chg-{key}-{lo}-{hi}", height=height)
     class_legend(set(np.unique(shown)))
-    st.caption(f"From the drone images of {label(lo)} and {label(hi)}. A place counts as vegetated when at least half "
-               f"of it is green, averaged over about 5 m; denser or thinner means vegetated in both years with the "
-               f"green share up or down by {S.DENSER_STEP_PCT} points or more.")
+    if rf_both:
+        st.caption(f"From the drone images of {label(lo)} and {label(hi)}, classified with Random Forest.")
+    else:
+        st.caption(f"From the drone images of {label(lo)} and {label(hi)}. A place counts as vegetated when at least "
+                   f"half of it is green, averaged over about 5 m; denser or thinner means vegetated in both years "
+                   f"with the green share up or down by {S.DENSER_STEP_PCT} points or more.")
 
 
 DEFAULT_VEG_NDVI = 0.57   # matched to the drone's vegetated area at Awba Dam (two flights); used where no match exists
@@ -1053,7 +1058,7 @@ def veg_ndvi_threshold(site_key: str, cache_key: str) -> float:
     for f in flights:
         nd = ndvi_on_grid(site_key, f, cache_key)
         if nd is not None:
-            pairs.append((nd, S.vegetated(site.cover[f], land, site.grid.res)))
+            pairs.append((nd, S.vegetation_mask(site, f, land)))
     if len(pairs) < 2:
         return DEFAULT_VEG_NDVI
     best, best_err = DEFAULT_VEG_NDVI, None
@@ -1172,7 +1177,7 @@ def page_change():
     rows = []
     for mo in sorted({lo, hi} | ({mid} if mid else set())):
         if mo in site.cover:
-            veg = float((S.vegetated(site.cover[mo], land, site.grid.res) & land).sum() * site.grid.cell_ha)
+            veg = float(S.vegetation_mask(site, mo, land).sum() * site.grid.cell_ha)
             src = "Drone"
         else:
             nd = ndvi_on_grid(site_key, mo, f"{site_key}-{boundary_name}")
@@ -1182,7 +1187,8 @@ def page_change():
                      "Vegetation (% of land)": round(100 * veg / land_ha, 1) if land_ha else None,
                      "Water (ha, satellite)": sat_water_ha(mo)})
     df = change_table(rows)
-    change_metrics(df, lambda r: ("Drone image: at least half of the ground green, averaged over about 5 m."
+    change_metrics(df, lambda r: (("Drone image, Random Forest classification." if site.rf else
+                                   "Drone image: at least half of the ground green, averaged over about 5 m.")
                                   if r["Source"] == "Drone" else
                                   f"Satellite: NDVI of {t:.2f} or more, the level that matches the drone's "
                                   "vegetated area on the flight dates."))
@@ -1833,6 +1839,8 @@ def page_add_site():
 
 
 REFERENCES = [
+    ("Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.", "10.1023/A:1010933404324",
+     "Random Forest classification of the drone images (vegetation, no vegetation, water)"),
     ("Woebbecke, D. M., Meyer, G. E., Von Bargen, K., & Mortensen, D. A. (1995). Color indices for weed "
      "identification under various soil, residue, and lighting conditions. Transactions of the ASAE, 38(1), 259-269.",
      "10.13031/2013.27838", "Excess Green index (drone vegetation cover and change, seedlings)"),
@@ -1907,10 +1915,10 @@ def page_about():
 - **Plants once the canopy has closed** (Dec 2026): crowns touch, so most plants can no longer be picked out
   one by one. The plants mapped in Nov 2022 whose spot is still green are carried forward, plus the trees and
   plants picked out in Dec 2026 that were not mapped in Nov 2022.
-- **Change**: from the drone images. The share of green pixels is averaged over about 5 m; a place is vegetated
-  when that share is 50% or more. Became vegetated / lost vegetation compare the two flights; denser or thinner
-  means vegetated in both with the share up or down by 25 points or more; the rest of the site is shown as
-  vegetated in both years, not vegetated in either year, or water. The year between the flights (Dec 2024)
+- **Vegetation map**: Random Forest classification (500 trees) of the drone images into vegetation, no
+  vegetation and water, using the RGB bands, Excess Green and 5 m texture, trained on the labelled reference points.
+- **Change**: post-classification comparison of the two drone flights: new vegetation, lost vegetation,
+  vegetation in both years, no vegetation in either year, and water. The year between the flights (Dec 2024)
   comes from the satellite: vegetated where NDVI is at or above the level that reproduces the drone's vegetated
   area at the two flights.
 - **Plantable ground**: open ground in a dry-season flight (when grass is brown), away from water and from every
@@ -1957,15 +1965,13 @@ the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is gre
         return
     acc = ROOT / "accuracy" / site_key / "accuracy_results.csv"
     if acc.exists():
-        st.markdown("**Accuracy of the vegetation maps** (stratified random sample of 300 points, 50 per class per "
-                    "flight, labelled independently on the drone images; area-weighted estimates with 95% intervals, "
-                    "Olofsson et al. 2014)")
+        st.markdown("**Accuracy of the vegetation maps** (Random Forest; stratified random sample of 300 points, "
+                    "50 per class per flight, labelled independently on the drone images; 5-fold spatial "
+                    "cross-validation; area-weighted overall accuracy with 95% interval, Olofsson et al. 2014)")
         t = pd.read_csv(acc)
         t["Flight"] = t["Flight"].map(lambda f_: short(f_))
         st.dataframe(t.fillna(""), hide_index=True, use_container_width=True)
-        st.caption("Vegetation means green vegetation (at least half of the ground green over about 5 m); dry grass and "
-                   "leafless shrubs count as no vegetation. In Dec 2026 about 5 ha of the reservoir covered by floating "
-                   "plants is outside the three sampled classes.")
+        st.caption("Vegetation means green vegetation; dry grass and leafless shrubs count as no vegetation.")
     rows = pd.DataFrame([{"Flight": label(f),
                           "Image detail (cm)": round(100 * site.summaries[f].get("source_resolution_m", np.nan), 1),
                           "Area covered (ha)": round(site.summaries[f].get("mapped_area_ha", np.nan), 1),
