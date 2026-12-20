@@ -3,11 +3,12 @@ __pycache__/
 .venv/
 .pytest_cache/
 
-# data and results stay out of git
+# raw data stays out of git
 data/
-results/
 *.tif
 *.tiff
+# maps the app reads are kept; raw data in data/ stays out
+!results/**/*.tif
 *.laz
 *.las
 
