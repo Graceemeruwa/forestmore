@@ -176,3 +176,14 @@ section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked)
 section[data-testid="stSidebar"] div[role="radiogroup"] { width: 100%; }
 section[data-testid="stSidebar"] div[role="radiogroup"] > label { width: 100% !important; display: flex !important;
   box-sizing: border-box; }
+
+/* sidebar open / close buttons: clear round lime buttons */
+[data-testid="stSidebarCollapseButton"] button, [data-testid="stExpandSidebarButton"],
+[data-testid="collapsedControl"] button, [data-testid="stSidebarCollapsedControl"] button {
+  background: #9bd36a !important; color: #0a2a1b !important; border-radius: 999px !important;
+  width: 42px !important; height: 42px !important; box-shadow: 0 3px 10px rgba(0,0,0,.35) !important;
+  border: 2px solid #fff !important; opacity: 1 !important; }
+[data-testid="stSidebarCollapseButton"] button *, [data-testid="stExpandSidebarButton"] *,
+[data-testid="collapsedControl"] button *, [data-testid="stSidebarCollapsedControl"] button * {
+  color: #0a2a1b !important; fill: #0a2a1b !important; }
+[data-testid="stSidebarCollapseButton"] { visibility: visible !important; opacity: 1 !important; }

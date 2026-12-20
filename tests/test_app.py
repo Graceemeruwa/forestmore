@@ -310,10 +310,10 @@ def test_satellite_only_site(tmp_path, monkeypatch):
     at = AppTest.from_file(APP, default_timeout=180)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
-    assert at.sidebar.radio[0].options == ["Overview", "Vegetation indices", "Change analysis", "Add a site",
-                                           "About and methods"]
+    assert at.sidebar.radio[0].options == ["Overview", "Vegetation indices", "Change analysis", "Downloads",
+                                           "Add a site", "About and methods"]
     labels = [m.label for m in at.metric]
-    assert labels[:4] == ["Satellite NDVI Dec 2026", "Vegetation Dec 2026", "Vegetation share Dec 2026",
+    assert labels[:4] == ["Satellite NDVI Dec 2026", "Dense vegetation Dec 2026", "Moderate vegetation Dec 2026",
                           "Water Dec 2026"], labels
     for page in at.sidebar.radio[0].options:
         at.sidebar.radio[0].set_value(page).run()
@@ -321,7 +321,8 @@ def test_satellite_only_site(tmp_path, monkeypatch):
         assert not at.error, (page, [e.value for e in at.error])
     at.sidebar.radio[0].set_value("Change analysis").run()
     df = at.dataframe[0].value
-    assert list(df["Year"]) == ["Dec 2022", "Dec 2024", "Dec 2026"] and set(df["Source"]) == {"Satellite"}
+    assert list(df["Dry season"]) == ["Dec 2022", "Dec 2023", "Dec 2024", "Dec 2025", "Dec 2026"]
+    assert "Mean NDVI" in df and not any("Vegetation (ha)" == c for c in df.columns)
 
 
 def test_map_has_no_height_model_layer_and_water_follows_flight():
