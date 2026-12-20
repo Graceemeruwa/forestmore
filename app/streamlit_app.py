@@ -1685,7 +1685,7 @@ def add_site_unlocked(what: str = "Adding a site") -> bool:
         st.info(f"{what} is switched off for this app. Contact the GeoForest team.")
         return False
     st.markdown(f"{what} starts processing on the project's servers, so it needs the team's password.")
-    typed = st.text_input("Password", type="password", key=f"pw-{what}")
+    typed = st.text_input("Password", type="password", key="add-site-pw" if what == "Adding a site" else "an-pw")
     if typed:
         if hmac.compare_digest(typed.encode(), pw.encode()):
             st.session_state["can_add"] = True
