@@ -412,3 +412,40 @@ def test_image_analysis_page(tmp_path, monkeypatch):
     assert "Area" in [m.label for m in at.metric]
     assert any("90.0% overall" in c.value for c in at.caption)
     assert any(t.label == "Password" for t in at.text_input)
+
+
+def test_image_analysis_labelling(tmp_path, monkeypatch):
+    """Points can be labelled in the app; accuracy appears after 10 labels; the map class stays hidden."""
+    import json
+
+    import pandas as pd
+
+    out = tmp_path / "analysis" / "lab-1"
+    out.mkdir(parents=True)
+    pts = pd.DataFrame({"point_id": [f"P{i:03d}" for i in range(1, 13)], "lon": 3.89, "lat": 7.44,
+                        "reference_class": ""})
+    pts.to_csv(out / "points_to_label.csv", index=False)
+    pd.DataFrame({"point_id": pts.point_id, "map_class": ["Tree cover"] * 6 + ["Grassland"] * 6}).to_csv(
+        out / "sample_key.csv", index=False)
+    (out / "points_to_label.kml").write_text("<kml/>")
+    (out / "summary.json").write_text(json.dumps({
+        "id": "lab-1", "title": "Labels", "area_ha": 10.0, "years": [2025], "processes": ["lulc", "accuracy"],
+        "bounds": [[7.4, 3.8], [7.5, 3.9]], "res_m": 10,
+        "outputs": {"points_to_label": {"csv": "points_to_label.csv", "kml": "points_to_label.kml", "year": 2025,
+                                        "n": 12}},
+        "numbers": {"scenes_2025": 5, "lulc_ha_2025": {"Tree cover": 6.0, "Grassland": 4.0}}}))
+    root = Path(APP).parents[1]
+    for p in (root / "results").iterdir():
+        if p.name != "analysis":
+            (tmp_path / p.name).symlink_to(p)
+    monkeypatch.setenv("GEOFOREST_RESULTS", str(tmp_path))
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    at.sidebar.radio[0].set_value("Image analysis").run()
+    labels = [b.label for b in at.button if b.key and b.key.startswith("an-c-")]
+    assert labels == ["Tree cover", "Grassland", "Not sure / can't tell"]
+    for _ in range(10):
+        [b for b in at.button if b.key and b.key.startswith("an-c-") and b.label == "Tree cover"][0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    m = {x.label: x.value for x in at.metric}
+    assert m["Overall accuracy (area-weighted)"].startswith("60.0%")   # 6 of 6 Tree cover right, 0 of 4 Grassland

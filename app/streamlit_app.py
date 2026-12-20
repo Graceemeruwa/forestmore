@@ -2480,6 +2480,122 @@ def new_analysis_form():
     track_analysis()
 
 
+NOT_SURE = "Not sure / can't tell"
+
+
+def _square(lat, lon, res_m):
+    """Corners of the image pixel around a point (lat/lon), for the labelling map."""
+    import math
+
+    dlat = res_m / 2 / 111_320
+    dlon = res_m / 2 / (111_320 * max(math.cos(math.radians(lat)), 0.01))
+    return [[lat - dlat, lon - dlon], [lat - dlat, lon + dlon], [lat + dlat, lon + dlon], [lat + dlat, lon - dlon]]
+
+
+def analysis_labelling(out: Path, s: dict):
+    """Label the accuracy points in the app (blind to the map class), with live area-weighted accuracy."""
+    from plantmore import analysis as AN
+
+    pts = pd.read_csv(out / "points_to_label.csv", dtype={"reference_class": str}).fillna("")
+    key = pd.read_csv(out / "sample_key.csv")
+    yr = s["outputs"]["points_to_label"]["year"]
+    areas = s["numbers"][f"lulc_ha_{yr}"]
+    classes = list(areas) + [NOT_SURE]
+    res = float(s.get("res_m", 10))
+    store = st.session_state.setdefault("an_labels", {}).setdefault(out.name, {})
+    saved = out / "labels.csv"
+    if saved.exists() and not st.session_state.get(f"an-loaded-{out.name}"):
+        for r in pd.read_csv(saved, dtype=str).fillna("").itertuples(index=False):
+            if r.reference_class:
+                store.setdefault(r.point_id, r.reference_class)
+        st.session_state[f"an-loaded-{out.name}"] = True
+
+    st.markdown(f"Look at the ground **inside the yellow square** (one {res:.0f} m image pixel) and choose the land "
+                f"cover you see. The map's own class is hidden so that your labels are independent. The background "
+                f"is recent high-resolution imagery, which may be from a different date than the {yr} image: label "
+                f"what was most likely there in {yr}, or choose '{NOT_SURE}'.")
+    ids = list(pts["point_id"])
+    done = sum(1 for p_ in ids if p_ in store)
+    st.progress(done / max(len(ids), 1), text=f"{done} of {len(ids)} points labelled")
+    ki = f"an-i-{out.name}"
+    if ki not in st.session_state:
+        todo = [i for i, p_ in enumerate(ids) if p_ not in store]
+        st.session_state[ki] = todo[0] if todo else 0
+    i = min(st.session_state[ki], len(ids) - 1)
+    r = pts.iloc[i]
+    pid = r["point_id"]
+    c = st.columns([3, 2])
+    with c[0]:
+        m = folium.Map(location=[r["lat"], r["lon"]], zoom_start=18, max_zoom=20, tiles=None, control_scale=True)
+        folium.TileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                         attr="Esri World Imagery", max_zoom=20, max_native_zoom=19).add_to(m)
+        folium.Polygon(_square(r["lat"], r["lon"], res), color="#ffd400", weight=3, fill=False).add_to(m)
+        folium.Circle([r["lat"], r["lon"]], radius=max(res * 3, 30), color="#ffffff", weight=1, dash_array="4",
+                      fill=False).add_to(m)
+        show_map(m, key=f"an-lab-map-{out.name}-{pid}", height=440)
+        st.caption(f"{pid}: {r['lat']:.6f}, {r['lon']:.6f} (the dashed circle helps you find the square when zoomed out)")
+    with c[1]:
+        st.markdown(f"#### Point {pid} ({i + 1} of {len(ids)})")
+        cur = store.get(pid)
+        if cur:
+            st.caption(f"Labelled: {cur}")
+
+        def choose(cls):
+            store[pid] = cls
+            nxt = [j for j in list(range(i + 1, len(ids))) + list(range(0, i)) if ids[j] not in store]
+            st.session_state[ki] = nxt[0] if nxt else i
+
+        for cls in classes:
+            st.button(cls, key=f"an-c-{out.name}-{pid}-{cls}", on_click=choose, args=(cls,), use_container_width=True,
+                      type="primary" if cur == cls else "secondary")
+        n2 = st.columns(2)
+        n2[0].button("Previous", key=f"an-prev-{out.name}", use_container_width=True, disabled=i == 0,
+                     on_click=lambda: st.session_state.__setitem__(ki, max(i - 1, 0)))
+        n2[1].button("Next", key=f"an-next-{out.name}", use_container_width=True, disabled=i == len(ids) - 1,
+                     on_click=lambda: st.session_state.__setitem__(ki, min(i + 1, len(ids) - 1)))
+
+    lab = pts[["point_id", "lon", "lat"]].copy()
+    lab["reference_class"] = lab["point_id"].map(lambda p_: store.get(p_, ""))
+    usable = lab[(lab.reference_class != "") & (lab.reference_class != NOT_SURE)]
+    if len(usable) >= 10:
+        oa, ci, t = AN.olofsson(usable, key, areas)
+        k1, k2 = st.columns([1, 2])
+        k1.metric("Overall accuracy (area-weighted)", f"{oa}% ± {ci}",
+                  help=f"From {len(usable)} labelled points (Olofsson et al. 2014); '{NOT_SURE}' points are left out.")
+        k2.dataframe(t, hide_index=True, use_container_width=True)
+    else:
+        st.caption("Accuracy is shown here once at least 10 points are labelled.")
+
+    a1, a2, a3 = st.columns(3)
+    a1.download_button(f"Download labels ({done} of {len(ids)})", lab.to_csv(index=False).encode(),
+                       f"{out.name}_labels.csv", "text/csv", key=f"an-dl-{out.name}")
+    if a2.button("Save labels to the project", key=f"an-save-{out.name}",
+                 help="Keeps the labels with this analysis so anyone can continue or see the accuracy"):
+        token, repo, problem = github_settings()
+        if not st.session_state.get("can_add"):
+            st.warning("Saving needs the team's password: enter it under 'New analysis' first.")
+        elif problem or not token:
+            st.error(problem or "No GitHub token in the app's secrets.")
+        else:
+            from plantmore.sites import commit_files
+
+            try:
+                commit_files({f"results/analysis/{out.name}/labels.csv": lab.to_csv(index=False).encode()}, repo, token,
+                             f"Labels for analysis {out.name} ({done} points)")
+                st.success("Saved. They load automatically for anyone who opens this analysis (after the app updates).")
+            except Exception as e:
+                st.error(f"Could not save: {github_error(e, repo)}")
+    with a3.popover("Other ways"):
+        st.download_button("Points for Google Earth (KML)", (out / "points_to_label.kml").read_bytes(),
+                           f"{out.name}_points.kml", key=f"an-kml-{out.name}")
+        up = st.file_uploader("Load labels from a CSV", type=["csv"], key=f"an-up-{out.name}")
+        if up is not None and st.button("Load", key=f"an-load-{out.name}"):
+            for rr in pd.read_csv(up, dtype=str).fillna("").itertuples(index=False):
+                if getattr(rr, "reference_class", ""):
+                    store[rr.point_id] = rr.reference_class
+            st.rerun()
+
+
 def analysis_results():
     from plantmore import analysis as AN
 
@@ -2566,25 +2682,8 @@ def analysis_results():
                    ". Classes: very low < 0.2, low 0.2-0.4, moderate 0.4-0.6, high 0.6-0.8, very high ≥ 0.8.")
 
     if "points_to_label" in s["outputs"]:
-        with st.expander("Accuracy from your own labels"):
-            st.markdown("1. Download the points and open the KML in Google Earth (Pro), or the CSV in any GIS.\n"
-                        "2. For each point, write the land cover you see in the `reference_class` column, using the "
-                        "class names of the map.\n3. Upload the filled CSV here.")
-            pc1, pc2 = st.columns(2)
-            pc1.download_button("Points (CSV)", (out / "points_to_label.csv").read_bytes(), f"{out.name}_points.csv")
-            pc2.download_button("Points (KML, Google Earth)", (out / "points_to_label.kml").read_bytes(),
-                                f"{out.name}_points.kml")
-            up = st.file_uploader("Labelled points (CSV)", type=["csv"], key=f"an-lab-{out.name}")
-            if up is not None:
-                try:
-                    lab = pd.read_csv(up, dtype=str).fillna("")
-                    key = pd.read_csv(out / "sample_key.csv")
-                    yr = s["outputs"]["points_to_label"]["year"]
-                    oa, ci, t = AN.olofsson(lab, key, n[f"lulc_ha_{yr}"])
-                    st.metric("Overall accuracy (area-weighted)", f"{oa}% ± {ci}")
-                    st.dataframe(t, hide_index=True)
-                except Exception as e:
-                    st.error(f"Could not read the labels: {e}")
+        with st.expander("Accuracy assessment: label the points", expanded=False):
+            analysis_labelling(out, s)
 
     d1, d2 = st.columns(2)
     if s.get("results_zip"):
@@ -2620,8 +2719,9 @@ def page_analysis():
 - **Land use / land cover**: Random Forest (200 trees) on the six Sentinel-2 bands and four indices, trained on a
   stratified random sample of ESA WorldCover 2021 classes within the area.
 - **Accuracy**: overall accuracy, kappa, user's and producer's accuracy on 30% of the sample points held out from
-  training. For an accuracy assessment against ground truth, label the downloadable points (50 per class) and upload
-  them: the app returns area-weighted accuracy (Olofsson et al. 2014).
+  training. For an accuracy assessment against reference data, label the stratified random points (50 per class)
+  in the app on high-resolution imagery, blind to the map class (or in Google Earth with the KML): the app returns
+  area-weighted overall accuracy with its 95% interval and user's accuracy per class (Olofsson et al. 2014).
 - **Change**: land cover transition matrix (ha) and NDVI difference between the first and last year.
 - **Multi-criteria analysis**: weighted linear combination of criteria scaled 0 to 1 within the area (slope and
   elevation from the Copernicus DEM GLO-30; NDVI; distance to water and to built-up areas), with land covers chosen
