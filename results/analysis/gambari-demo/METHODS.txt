@@ -1,0 +1,29 @@
+GeoForest image analysis: Gambari Forest Reserve (demonstration)
+
+Processed: 2026-12-21 02:26 UTC
+
+STUDY AREA
+Boundary: WDPA site 36817; area 17,163.9 ha.
+Grid: 10 m pixels, EPSG:32631 (UTM).
+
+DATA
+Sentinel-2 Level-2A surface reflectance (ESA Copernicus; Microsoft Planetary Computer). One cloud-free composite for each of the years 2019, 2025 (two separate snapshots, not a yearly series): the per-pixel median of cloud- and shadow-free looks (scene classification layer) within +/- 45 days of the dry season (mid-December), scenes with less than 80% cloud, the clearest scenes of each Sentinel-2 tile.
+  2019: 8 scene tiles from 6 dates between 2019-10-31 and 2020-01-29 (2019-12-22, 2019-12-27, 2020-01-01, 2020-01-06, 2020-01-16, 2020-01-26).
+  2025: 8 scene tiles from 6 dates between 2025-10-31 and 2026-01-29 (2025-11-20, 2025-11-25, 2025-12-10, 2025-12-25, 2026-01-06, 2026-01-24).
+ESA WorldCover 2021 v200 (10 m): training labels for the land cover classification.
+Copernicus DEM GLO-30: elevation and slope (multi-criteria analysis).
+
+PROCESSING
+- Indices: NDVI, MNDWI, NDBI and BSI from the composite bands.
+- Land cover: Random Forest (200 trees, scikit-learn) on bands B2, B3, B4, B8, B11, B12 and the four indices; trained on a stratified random sample of WorldCover pixels (up to 600 per class), 30% held out to measure agreement.
+  2019: agreement with WorldCover 53.7% overall, kappa 0.44 (1037 held-out points). This is agreement with WorldCover, not accuracy against field or image reference data.
+  2025: agreement with WorldCover 53.2% overall, kappa 0.44 (1037 held-out points). This is agreement with WorldCover, not accuracy against field or image reference data.
+- Change (2019 to 2025): post-classification comparison; a pixel changes class only where the classes differ and NDVI changed by at least 0.15 beyond the site-wide shift of +0.073; elsewhere it keeps its 2019 class. 1,695.2 ha changed class.
+- Accuracy sample: 380 stratified random points on the 2025 map, sized for +/- 5% overall accuracy at 95% confidence (Olofsson et al. 2014; 381 from the formula), at least 50 per class, the rest in proportion to class area. Accuracy is estimated from the labels with area-weighted (stratified) estimators.
+- Multi-criteria analysis (Conservation priority (green vegetation, gentle slopes, near water, away from settlements)): weighted linear combination; each criterion scaled 0-1 between its 2nd and 98th percentile in the area; weights: Slope (degrees) 20%, Vegetation greenness (NDVI) 40%, Distance to water (m) 20%, Distance to built-up (m) 20%; left out: Built-up, Water. Score classes: very low < 0.2, low 0.2-0.4, moderate 0.4-0.6, high 0.6-0.8, very high 0.8-1.
+
+REFERENCES
+Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.
+Olofsson, P., et al. (2014). Good practices for estimating area and assessing accuracy of land change. Remote Sensing of Environment, 148, 42-57.
+Xu, H. (2006). Modification of normalised difference water index (NDWI). International Journal of Remote Sensing, 27(14), 3025-3033.
+Zanaga, D., et al. (2022). ESA WorldCover 10 m 2021 v200. Zenodo.
