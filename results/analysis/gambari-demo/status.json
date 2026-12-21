@@ -1,1 +1,7 @@
-{"state": "running", "step": "starting", "done": 0, "total": 1}
+{
+ "state": "running",
+ "step": "Sentinel-2 imagery 2025",
+ "done": 2,
+ "total": 9,
+ "time": "2026-12-21T02:27:20Z"
+}
