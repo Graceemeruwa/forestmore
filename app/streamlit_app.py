@@ -24,6 +24,15 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import plotly.express as px  # noqa: E402
 import plotly.graph_objects as go  # noqa: E402
+import plotly.io as pio  # noqa: E402
+
+# readable charts: larger, darker text everywhere (feedback: labels were too small)
+pio.templates["geoforest"] = go.layout.Template(layout=dict(
+    font=dict(size=15, color="#1d2b20"), title=dict(font=dict(size=17, color="#14261a")),
+    xaxis=dict(title=dict(font=dict(size=15)), tickfont=dict(size=14, color="#1d2b20")),
+    yaxis=dict(title=dict(font=dict(size=15)), tickfont=dict(size=14, color="#1d2b20")),
+    legend=dict(font=dict(size=14)), hoverlabel=dict(font=dict(size=14))))
+pio.templates.default = "plotly_white+geoforest"
 import streamlit as st  # noqa: E402
 from streamlit_folium import st_folium  # noqa: E402
 
@@ -945,7 +954,7 @@ def cover_donut(f=None):
     fig.update_traces(textinfo="percent", textposition="inside", hovertemplate="%{label}: %{value:.1f} ha<extra></extra>",
                       sort=False)
     fig.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10), title_x=0,
-                      legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.02, yanchor="top", font=dict(size=11)))
+                      legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.02, yanchor="top", font=dict(size=14)))
     st.plotly_chart(fig, use_container_width=True)
 
 
@@ -2428,6 +2437,13 @@ def new_analysis_form():
     season = c2.selectbox("Season of the image", ["Dry season (December)", "Rainy season (July)"], key="an-season")
     st.markdown("**Processes**")
     procs = [k for k, lab in AN.PROCESSES.items() if st.checkbox(lab, value=True, key=f"an-p-{k}")]
+    margin = AN.DEFAULT_MARGIN_PCT
+    if "accuracy" in procs:
+        margin = st.select_slider(
+            "Accuracy precision (sets how many points to label)", options=[10.0, 7.5, 5.0, 4.0, 3.0],
+            value=AN.DEFAULT_MARGIN_PCT, format_func=lambda m: f"± {m:g}%", key="an-margin",
+            help="Margin of error of overall accuracy at 95% confidence. ± 5% is the usual choice (about 200 "
+                 "points); ± 3% needs about 550. Every class gets at least 50 points (Olofsson et al. 2014).")
     crit, excl = {}, []
     if "mca" in procs:
         with st.expander("Multi-criteria analysis settings", expanded=True):
@@ -2465,6 +2481,8 @@ def new_analysis_form():
            "center": "12-15" if season.startswith("Dry") else "07-15"}
     if "mca" in procs:
         job["mca"] = {"criteria": crit, "exclude": excl}
+    if "accuracy" in procs:
+        job["accuracy"] = {"margin_pct": float(margin)}
     files = {f"analysis_jobs/{jid}.yaml": yaml.safe_dump(job, sort_keys=False).encode(),
              f"analysis_jobs/{jid}.geojson": bnd.to_crs(4326)[["geometry"]].to_json().encode()}
     token, repo, problem = github_settings()
@@ -2557,14 +2575,39 @@ def analysis_labelling(out: Path, s: dict):
     lab = pts[["point_id", "lon", "lat"]].copy()
     lab["reference_class"] = lab["point_id"].map(lambda p_: store.get(p_, ""))
     usable = lab[(lab.reference_class != "") & (lab.reference_class != NOT_SURE)]
+    plan = s["outputs"]["points_to_label"].get("plan")
+    planned = key["map_class"].value_counts().to_dict()
+    min_pc = (plan or {}).get("min_per_class", AN.MIN_PER_CLASS)
+    need = {c: min(min_pc, n) for c, n in planned.items()}
+    got = usable.merge(key, on="point_id")["map_class"].value_counts().to_dict()
+    short_cls = [c for c in planned if got.get(c, 0) < need[c]]
+    attempted = int((lab.reference_class != "").sum())
+    valid = attempted == len(lab) and not short_cls
+    margin = (plan or {}).get("margin_pct")
+    if valid:
+        st.success(f"Sample complete: {len(usable)} usable labels" +
+                   (f", sized for ± {margin:g}% at 95% confidence" if margin else "") +
+                   ", every class has at least its minimum. The accuracy below is final.")
+    else:
+        st.warning(f"Preliminary: {attempted} of {len(lab)} points labelled" +
+                   (f" (sample sized for ± {margin:g}% at 95% confidence)" if margin else "") +
+                   (". Classes still below their minimum: " + ", ".join(short_cls) if short_cls else "") + ".")
     if len(usable) >= 10:
         oa, ci, t = AN.olofsson(usable, key, areas)
         k1, k2 = st.columns([1, 2])
-        k1.metric("Overall accuracy (area-weighted)", f"{oa}% ± {ci}",
+        k1.metric("Overall accuracy (area-weighted)" + ("" if valid else ", preliminary"), f"{oa}% ± {ci}",
                   help=f"From {len(usable)} labelled points (Olofsson et al. 2014); '{NOT_SURE}' points are left out.")
+        t = t.merge(pd.DataFrame({"Class": list(planned), "Points planned": list(planned.values())}), on="Class",
+                    how="right")
+        t = t[["Class", "Points planned", "Points", "User's accuracy (%)"]].rename(columns={"Points": "Labelled"})
+        t["Labelled"] = t["Labelled"].fillna(0).astype(int)
         k2.dataframe(t, hide_index=True, use_container_width=True)
     else:
-        st.caption("Accuracy is shown here once at least 10 points are labelled.")
+        st.caption("A preliminary accuracy is shown once 10 points are labelled.")
+    if plan:
+        st.caption(f"Number of points: {plan['formula_n']} from the precision target (Olofsson et al. 2014, "
+                   f"standard error {plan['target_se']}), at least {min_pc} per class, the rest shared by mapped "
+                   f"area: {plan['total']} points in all.")
 
     a1, a2, a3 = st.columns(3)
     a1.download_button(f"Download labels ({done} of {len(ids)})", lab.to_csv(index=False).encode(),
@@ -2647,11 +2690,11 @@ def analysis_results():
         if leg and "min" in leg:
             grad = ", ".join(leg["colors"])
             st.markdown(f"<div style='height:12px;border-radius:6px;background:linear-gradient(to right,{grad})'></div>"
-                        f"<div style='display:flex;justify-content:space-between;font-size:0.8rem'>"
+                        f"<div style='display:flex;justify-content:space-between;font-size:0.9rem;font-weight:600'>"
                         f"<span>{leg['min']}</span><span>{leg['max']}</span></div>", unsafe_allow_html=True)
         elif leg:
             st.markdown(" ".join(f"<span style='background:{c};color:{'#000' if c in ('#ffff4c', '#ffbb22', '#f0f0f0', '#fae6a0', '#b4b4b4') else '#fff'};"
-                                 f"padding:2px 8px;border-radius:10px;margin-right:4px;font-size:0.8rem'>{l}</span>"
+                                 f"padding:3px 10px;border-radius:10px;margin-right:4px;font-size:0.9rem;font-weight:600'>{l}</span>"
                                  for l, c in leg.items()), unsafe_allow_html=True)
 
     for y in s["years"]:

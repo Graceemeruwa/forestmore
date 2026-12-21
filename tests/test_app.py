@@ -448,4 +448,5 @@ def test_image_analysis_labelling(tmp_path, monkeypatch):
         [b for b in at.button if b.key and b.key.startswith("an-c-") and b.label == "Tree cover"][0].click().run()
     assert not at.exception, [e.value for e in at.exception]
     m = {x.label: x.value for x in at.metric}
-    assert m["Overall accuracy (area-weighted)"].startswith("60.0%")   # 6 of 6 Tree cover right, 0 of 4 Grassland
+    assert m["Overall accuracy (area-weighted), preliminary"].startswith("60.0%")   # 6 of 6 Tree cover, 0 of 4 Grassland
+    assert any("Preliminary" in w.value for w in at.warning)

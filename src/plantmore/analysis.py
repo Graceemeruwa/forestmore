@@ -224,13 +224,15 @@ def feature_stack(c: dict, ix: dict) -> np.ndarray:
     return np.stack([c[b] for b in BANDS] + [ix[k] for k in ("ndvi", "mndwi", "ndbi", "bsi")]).astype("float32")
 
 
-def stratified_pixels(labels: np.ndarray, ok: np.ndarray, per_class: int, rng, min_px: int = 20):
+def stratified_pixels(labels: np.ndarray, ok: np.ndarray, per_class, rng, min_px: int = 20):
+    """Random pixels per class; per_class is one number for all classes or {class code: number}."""
     rows, cols, ys = [], [], []
     for k in np.unique(labels[ok]):
         rr, cc = np.where(ok & (labels == k))
-        if len(rr) < min_px:
+        want = per_class.get(int(k), 0) if isinstance(per_class, dict) else per_class
+        if len(rr) < min_px or want <= 0:
             continue
-        i = rng.choice(len(rr), min(per_class, len(rr)), replace=False)
+        i = rng.choice(len(rr), min(want, len(rr)), replace=False)
         rows += list(rr[i]); cols += list(cc[i]); ys += [int(k)] * len(i)
     return np.array(rows), np.array(cols), np.array(ys)
 
@@ -268,7 +270,39 @@ def classify(feats: np.ndarray, labels: np.ndarray, inside: np.ndarray, seed: in
     return out, agree
 
 
-def labelling_points(cls: np.ndarray, inside: np.ndarray, transform, crs, per_class: int = 50, seed: int = 1):
+MIN_PER_CLASS = 50           # Congalton & Green; Olofsson et al. (2014)
+DEFAULT_MARGIN_PCT = 5.0     # +/- 5 percentage points of overall accuracy at 95% confidence
+EXPECTED_UA = 0.85           # used for a class without an agreement estimate
+
+
+def sample_size(pixels: dict, expected_ua: dict | None = None, margin_pct: float = DEFAULT_MARGIN_PCT,
+                min_per_class: int = MIN_PER_CLASS, max_total: int = 1500) -> dict:
+    """Points to label for a stratified random sample (Olofsson et al. 2014, eq. 13; Cochran 1977).
+
+    n = (sum_i W_i S_i / S)^2, W_i = mapped share of class i, S_i = sqrt(U_i (1 - U_i)) with U_i the expected
+    user's accuracy, S = target standard error of overall accuracy (margin / 1.96). Each class gets at least
+    min_per_class points (or all its pixels); the rest is shared in proportion to class area.
+    pixels: {class: mapped pixel count}. Returns {"total", "by_class", "formula_n", "target_se", "margin_pct"}."""
+    import math
+
+    tot = sum(pixels.values())
+    if tot == 0:
+        return {"total": 0, "by_class": {}, "formula_n": 0, "target_se": 0, "margin_pct": margin_pct}
+    se = margin_pct / 100 / 1.96
+    ws = 0.0
+    for c, n in pixels.items():
+        u = min(max((expected_ua or {}).get(c, EXPECTED_UA), 0.5), 0.97)
+        ws += n / tot * math.sqrt(u * (1 - u))
+    n_formula = math.ceil((ws / se) ** 2)
+    alloc = {c: min(min_per_class, n) for c, n in pixels.items()}
+    extra = max(min(n_formula, max_total) - sum(alloc.values()), 0)
+    for c, n in pixels.items():
+        alloc[c] = min(n, alloc[c] + round(extra * n / tot))
+    return {"total": int(sum(alloc.values())), "by_class": {c: int(v) for c, v in alloc.items()},
+            "formula_n": int(n_formula), "target_se": round(se, 4), "margin_pct": margin_pct}
+
+
+def labelling_points(cls: np.ndarray, inside: np.ndarray, transform, crs, per_class=MIN_PER_CLASS, seed: int = 1):
     """Stratified random sample of the LULC map for the student to label (map class kept in a separate key)."""
     import pandas as pd
     from pyproj import Transformer
@@ -457,12 +491,20 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
     if "accuracy" in procs:
         k += 1
         _status(out, "accuracy", k, len(steps))
-        pts, key = labelling_points(cls[last], inside, transform, crs)
+        ok = inside & (cls[last] > 0)
+        pix = {int(c): int((ok & (cls[last] == c)).sum()) for c in np.unique(cls[last][ok])}
+        ua = (summary["numbers"].get(f"agreement_{last}") or {}).get("users_pct", {})
+        exp = {c: ua[LULC[c][0]] / 100 for c in pix if LULC[c][0] in ua}
+        margin = float((job.get("accuracy") or {}).get("margin_pct", DEFAULT_MARGIN_PCT))
+        plan = sample_size(pix, exp, margin)
+        pts, key = labelling_points(cls[last], inside, transform, crs, per_class=plan["by_class"])
+        plan["by_class"] = {LULC[c][0]: v for c, v in plan["by_class"].items()}
+        plan["min_per_class"] = MIN_PER_CLASS
         pts.to_csv(out / "points_to_label.csv", index=False)
         key.to_csv(out / "sample_key.csv", index=False)
         _kml(pts, out / "points_to_label.kml")
         summary["outputs"]["points_to_label"] = {"csv": "points_to_label.csv", "kml": "points_to_label.kml",
-                                                 "year": last, "n": len(pts)}
+                                                 "year": last, "n": len(pts), "plan": plan}
 
     if "change" in procs:
         k += 1

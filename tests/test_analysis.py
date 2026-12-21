@@ -102,3 +102,14 @@ def test_olofsson_from_student_labels():
 def test_mca_needs_a_weight():
     with pytest.raises(RuntimeError):
         A.mca({"ndvi": np.ones((2, 2))}, {"ndvi": {"weight": 0}}, np.ones((2, 2), bool), np.zeros((2, 2), bool))
+
+
+def test_sample_size_follows_olofsson():
+    # every class expected 85% accurate, +/- 5 points at 95%: n = (0.357 / 0.02551)^2 = 196
+    p = A.sample_size({1: 600, 2: 300, 3: 100}, {1: .85, 2: .85, 3: .85}, margin_pct=5)
+    assert p["formula_n"] == 196
+    assert all(v >= 50 for v in p["by_class"].values())
+    assert p["by_class"][1] > p["by_class"][2] > p["by_class"][3]          # the rest goes by area
+    assert A.sample_size({1: 600, 2: 300, 3: 100}, None, margin_pct=3)["formula_n"] > 500
+    tiny = A.sample_size({1: 30, 2: 5000})                              # a class smaller than 50 pixels
+    assert tiny["by_class"][1] == 30
