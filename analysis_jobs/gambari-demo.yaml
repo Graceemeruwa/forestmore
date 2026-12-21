@@ -1,5 +1,6 @@
-id: baasi-demo
-title: Baasi (demonstration)
+id: gambari-demo
+title: Gambari Forest Reserve (demonstration)
+wdpa_id: 36817
 years: [2019, 2025]
 processes: [indices, lulc, accuracy, change, mca]
 center: "12-15"

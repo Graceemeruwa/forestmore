@@ -33,7 +33,33 @@ pio.templates["geoforest"] = go.layout.Template(layout=dict(
     yaxis=dict(title=dict(font=dict(size=15)), tickfont=dict(size=14, color="#1d2b20")),
     legend=dict(font=dict(size=14)), hoverlabel=dict(font=dict(size=14))))
 pio.templates.default = "plotly_white+geoforest"
+
+
+def _readable(fig):
+    """Streamlit's chart theme overrides template fonts, so set them on the figure itself."""
+    try:
+        fig.update_layout(font=dict(size=15, color="#1d2b20"), legend=dict(font=dict(size=14)),
+                          hoverlabel=dict(font=dict(size=14)))
+        if fig.layout.title and fig.layout.title.text:
+            fig.update_layout(title=dict(font=dict(size=17, color="#14261a")))
+        fig.update_xaxes(tickfont=dict(size=14, color="#1d2b20"), title_font=dict(size=15, color="#1d2b20"))
+        fig.update_yaxes(tickfont=dict(size=14, color="#1d2b20"), title_font=dict(size=15, color="#1d2b20"))
+        fig.update_traces(textfont=dict(size=14), selector=dict(type="bar"))
+    except Exception:
+        pass
+    return fig
+
+
 import streamlit as st  # noqa: E402
+
+_st_plotly_chart = st.plotly_chart
+
+
+def _plotly_chart(fig, *a, **k):
+    return _st_plotly_chart(_readable(fig), *a, **k)
+
+
+st.plotly_chart = _plotly_chart
 from streamlit_folium import st_folium  # noqa: E402
 
 def _fresh_plantmore():

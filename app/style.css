@@ -189,8 +189,9 @@ section[data-testid="stSidebar"] div[role="radiogroup"] > label { width: 100% !i
 [data-testid="stSidebarCollapseButton"] { visibility: visible !important; opacity: 1 !important; }
 
 /* legibility: captions, widget labels, tabs and expander titles a little larger and darker */
-[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
-  font-size: .95rem !important; color: #3a4a40 !important; font-weight: 500; line-height: 1.5; }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] *, .stCaption, .stCaption * {
+  font-size: .95rem !important; color: #34443a !important; font-weight: 500 !important; line-height: 1.5;
+  opacity: 1 !important; }
 [data-testid="stWidgetLabel"] p { font-size: .98rem; font-weight: 600; color: #1d2b20; }
 button[data-baseweb="tab"] p { font-size: 1rem; font-weight: 700; }
 div[data-testid="stExpander"] summary p { font-size: 1rem; font-weight: 700; }
