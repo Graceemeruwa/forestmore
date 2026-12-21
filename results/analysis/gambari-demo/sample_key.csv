@@ -1,0 +1,381 @@
+point_id,map_class
+P001,Grassland
+P002,Grassland
+P003,Shrubland
+P004,Cropland
+P005,Shrubland
+P006,Tree cover
+P007,Grassland
+P008,Tree cover
+P009,Grassland
+P010,Grassland
+P011,Tree cover
+P012,Tree cover
+P013,Cropland
+P014,Bare / sparse vegetation
+P015,Grassland
+P016,Shrubland
+P017,Shrubland
+P018,Built-up
+P019,Shrubland
+P020,Bare / sparse vegetation
+P021,Bare / sparse vegetation
+P022,Cropland
+P023,Built-up
+P024,Cropland
+P025,Built-up
+P026,Bare / sparse vegetation
+P027,Cropland
+P028,Shrubland
+P029,Shrubland
+P030,Bare / sparse vegetation
+P031,Shrubland
+P032,Grassland
+P033,Grassland
+P034,Tree cover
+P035,Grassland
+P036,Tree cover
+P037,Tree cover
+P038,Tree cover
+P039,Tree cover
+P040,Built-up
+P041,Shrubland
+P042,Cropland
+P043,Shrubland
+P044,Cropland
+P045,Shrubland
+P046,Shrubland
+P047,Grassland
+P048,Bare / sparse vegetation
+P049,Grassland
+P050,Grassland
+P051,Bare / sparse vegetation
+P052,Shrubland
+P053,Cropland
+P054,Cropland
+P055,Built-up
+P056,Shrubland
+P057,Bare / sparse vegetation
+P058,Bare / sparse vegetation
+P059,Cropland
+P060,Grassland
+P061,Bare / sparse vegetation
+P062,Grassland
+P063,Tree cover
+P064,Tree cover
+P065,Bare / sparse vegetation
+P066,Built-up
+P067,Grassland
+P068,Tree cover
+P069,Tree cover
+P070,Tree cover
+P071,Grassland
+P072,Cropland
+P073,Grassland
+P074,Shrubland
+P075,Bare / sparse vegetation
+P076,Tree cover
+P077,Tree cover
+P078,Grassland
+P079,Tree cover
+P080,Tree cover
+P081,Tree cover
+P082,Bare / sparse vegetation
+P083,Cropland
+P084,Tree cover
+P085,Grassland
+P086,Bare / sparse vegetation
+P087,Cropland
+P088,Grassland
+P089,Bare / sparse vegetation
+P090,Built-up
+P091,Tree cover
+P092,Shrubland
+P093,Grassland
+P094,Bare / sparse vegetation
+P095,Built-up
+P096,Shrubland
+P097,Shrubland
+P098,Cropland
+P099,Bare / sparse vegetation
+P100,Built-up
+P101,Shrubland
+P102,Bare / sparse vegetation
+P103,Grassland
+P104,Tree cover
+P105,Built-up
+P106,Cropland
+P107,Shrubland
+P108,Shrubland
+P109,Built-up
+P110,Cropland
+P111,Tree cover
+P112,Tree cover
+P113,Bare / sparse vegetation
+P114,Grassland
+P115,Built-up
+P116,Cropland
+P117,Cropland
+P118,Tree cover
+P119,Shrubland
+P120,Tree cover
+P121,Cropland
+P122,Built-up
+P123,Shrubland
+P124,Tree cover
+P125,Shrubland
+P126,Grassland
+P127,Cropland
+P128,Tree cover
+P129,Tree cover
+P130,Tree cover
+P131,Shrubland
+P132,Grassland
+P133,Bare / sparse vegetation
+P134,Grassland
+P135,Grassland
+P136,Grassland
+P137,Shrubland
+P138,Cropland
+P139,Grassland
+P140,Shrubland
+P141,Grassland
+P142,Tree cover
+P143,Bare / sparse vegetation
+P144,Shrubland
+P145,Shrubland
+P146,Grassland
+P147,Bare / sparse vegetation
+P148,Shrubland
+P149,Bare / sparse vegetation
+P150,Bare / sparse vegetation
+P151,Grassland
+P152,Built-up
+P153,Built-up
+P154,Cropland
+P155,Built-up
+P156,Built-up
+P157,Cropland
+P158,Cropland
+P159,Grassland
+P160,Bare / sparse vegetation
+P161,Bare / sparse vegetation
+P162,Bare / sparse vegetation
+P163,Cropland
+P164,Shrubland
+P165,Bare / sparse vegetation
+P166,Built-up
+P167,Shrubland
+P168,Tree cover
+P169,Shrubland
+P170,Grassland
+P171,Cropland
+P172,Grassland
+P173,Cropland
+P174,Grassland
+P175,Cropland
+P176,Shrubland
+P177,Tree cover
+P178,Cropland
+P179,Built-up
+P180,Grassland
+P181,Shrubland
+P182,Shrubland
+P183,Cropland
+P184,Bare / sparse vegetation
+P185,Bare / sparse vegetation
+P186,Built-up
+P187,Cropland
+P188,Built-up
+P189,Shrubland
+P190,Shrubland
+P191,Built-up
+P192,Tree cover
+P193,Tree cover
+P194,Grassland
+P195,Tree cover
+P196,Shrubland
+P197,Bare / sparse vegetation
+P198,Grassland
+P199,Cropland
+P200,Grassland
+P201,Built-up
+P202,Bare / sparse vegetation
+P203,Cropland
+P204,Shrubland
+P205,Bare / sparse vegetation
+P206,Built-up
+P207,Grassland
+P208,Cropland
+P209,Tree cover
+P210,Tree cover
+P211,Bare / sparse vegetation
+P212,Grassland
+P213,Tree cover
+P214,Tree cover
+P215,Grassland
+P216,Cropland
+P217,Tree cover
+P218,Tree cover
+P219,Grassland
+P220,Shrubland
+P221,Bare / sparse vegetation
+P222,Shrubland
+P223,Tree cover
+P224,Grassland
+P225,Built-up
+P226,Shrubland
+P227,Grassland
+P228,Grassland
+P229,Built-up
+P230,Tree cover
+P231,Built-up
+P232,Bare / sparse vegetation
+P233,Cropland
+P234,Cropland
+P235,Grassland
+P236,Built-up
+P237,Shrubland
+P238,Shrubland
+P239,Cropland
+P240,Built-up
+P241,Grassland
+P242,Shrubland
+P243,Bare / sparse vegetation
+P244,Tree cover
+P245,Tree cover
+P246,Shrubland
+P247,Tree cover
+P248,Tree cover
+P249,Cropland
+P250,Tree cover
+P251,Tree cover
+P252,Shrubland
+P253,Grassland
+P254,Bare / sparse vegetation
+P255,Tree cover
+P256,Shrubland
+P257,Shrubland
+P258,Bare / sparse vegetation
+P259,Cropland
+P260,Tree cover
+P261,Bare / sparse vegetation
+P262,Cropland
+P263,Cropland
+P264,Tree cover
+P265,Bare / sparse vegetation
+P266,Cropland
+P267,Grassland
+P268,Tree cover
+P269,Shrubland
+P270,Built-up
+P271,Tree cover
+P272,Built-up
+P273,Built-up
+P274,Tree cover
+P275,Grassland
+P276,Grassland
+P277,Grassland
+P278,Bare / sparse vegetation
+P279,Cropland
+P280,Grassland
+P281,Tree cover
+P282,Built-up
+P283,Cropland
+P284,Tree cover
+P285,Tree cover
+P286,Built-up
+P287,Grassland
+P288,Built-up
+P289,Bare / sparse vegetation
+P290,Shrubland
+P291,Tree cover
+P292,Tree cover
+P293,Tree cover
+P294,Built-up
+P295,Tree cover
+P296,Grassland
+P297,Shrubland
+P298,Built-up
+P299,Built-up
+P300,Shrubland
+P301,Tree cover
+P302,Cropland
+P303,Grassland
+P304,Cropland
+P305,Shrubland
+P306,Grassland
+P307,Built-up
+P308,Bare / sparse vegetation
+P309,Shrubland
+P310,Bare / sparse vegetation
+P311,Shrubland
+P312,Built-up
+P313,Grassland
+P314,Tree cover
+P315,Cropland
+P316,Shrubland
+P317,Tree cover
+P318,Grassland
+P319,Built-up
+P320,Cropland
+P321,Grassland
+P322,Tree cover
+P323,Tree cover
+P324,Built-up
+P325,Grassland
+P326,Built-up
+P327,Tree cover
+P328,Shrubland
+P329,Shrubland
+P330,Built-up
+P331,Shrubland
+P332,Bare / sparse vegetation
+P333,Shrubland
+P334,Built-up
+P335,Cropland
+P336,Tree cover
+P337,Shrubland
+P338,Shrubland
+P339,Tree cover
+P340,Tree cover
+P341,Shrubland
+P342,Tree cover
+P343,Tree cover
+P344,Built-up
+P345,Built-up
+P346,Cropland
+P347,Built-up
+P348,Cropland
+P349,Cropland
+P350,Tree cover
+P351,Shrubland
+P352,Tree cover
+P353,Bare / sparse vegetation
+P354,Grassland
+P355,Built-up
+P356,Shrubland
+P357,Bare / sparse vegetation
+P358,Grassland
+P359,Built-up
+P360,Bare / sparse vegetation
+P361,Shrubland
+P362,Shrubland
+P363,Built-up
+P364,Cropland
+P365,Shrubland
+P366,Shrubland
+P367,Bare / sparse vegetation
+P368,Tree cover
+P369,Tree cover
+P370,Built-up
+P371,Shrubland
+P372,Shrubland
+P373,Tree cover
+P374,Grassland
+P375,Tree cover
+P376,Bare / sparse vegetation
+P377,Grassland
+P378,Tree cover
+P379,Built-up
+P380,Cropland

@@ -1,0 +1,556 @@
+{
+ "id": "gambari-demo",
+ "title": "Gambari Forest Reserve (demonstration)",
+ "area_ha": 17163.9,
+ "years": [
+  2019,
+  2025
+ ],
+ "overlay_bounds": [
+  [
+   7.086599300239833,
+   3.7046795596427335
+  ],
+  [
+   7.231583433673098,
+   3.9075159399289223
+  ]
+ ],
+ "processes": [
+  "indices",
+  "lulc",
+  "change",
+  "accuracy",
+  "mca"
+ ],
+ "crs": "EPSG:32631",
+ "bounds": [
+  [
+   7.08688000005106,
+   3.70494999986939
+  ],
+  [
+   7.23116999962332,
+   3.9070199998281
+  ]
+ ],
+ "res_m": 10.0,
+ "outputs": {
+  "ndvi_2019": {
+   "tif": "ndvi_2019.tif",
+   "png": "ndvi_2019.png",
+   "label": "NDVI 2019",
+   "legend": {
+    "min": 0,
+    "max": 0.8,
+    "colors": [
+     "#a50026",
+     "#f46d43",
+     "#fee08b",
+     "#d9ef8b",
+     "#66bd63",
+     "#006837"
+    ]
+   }
+  },
+  "mndwi_2019": {
+   "tif": "mndwi_2019.tif",
+   "png": "mndwi_2019.png",
+   "label": "MNDWI 2019",
+   "legend": {
+    "min": -0.6,
+    "max": 0.4,
+    "colors": [
+     "#f7fbff",
+     "#6baed6",
+     "#08306b"
+    ]
+   }
+  },
+  "ndbi_2019": {
+   "tif": "ndbi_2019.tif",
+   "png": "ndbi_2019.png",
+   "label": "NDBI 2019",
+   "legend": {
+    "min": -0.4,
+    "max": 0.2,
+    "colors": [
+     "#ffffcc",
+     "#fd8d3c",
+     "#800026"
+    ]
+   }
+  },
+  "bsi_2019": {
+   "tif": "bsi_2019.tif",
+   "png": "bsi_2019.png",
+   "label": "BSI 2019",
+   "legend": {
+    "min": -0.3,
+    "max": 0.2,
+    "colors": [
+     "#ffffe5",
+     "#ec7014",
+     "#662506"
+    ]
+   }
+  },
+  "ndvi_2025": {
+   "tif": "ndvi_2025.tif",
+   "png": "ndvi_2025.png",
+   "label": "NDVI 2025",
+   "legend": {
+    "min": 0,
+    "max": 0.8,
+    "colors": [
+     "#a50026",
+     "#f46d43",
+     "#fee08b",
+     "#d9ef8b",
+     "#66bd63",
+     "#006837"
+    ]
+   }
+  },
+  "mndwi_2025": {
+   "tif": "mndwi_2025.tif",
+   "png": "mndwi_2025.png",
+   "label": "MNDWI 2025",
+   "legend": {
+    "min": -0.6,
+    "max": 0.4,
+    "colors": [
+     "#f7fbff",
+     "#6baed6",
+     "#08306b"
+    ]
+   }
+  },
+  "ndbi_2025": {
+   "tif": "ndbi_2025.tif",
+   "png": "ndbi_2025.png",
+   "label": "NDBI 2025",
+   "legend": {
+    "min": -0.4,
+    "max": 0.2,
+    "colors": [
+     "#ffffcc",
+     "#fd8d3c",
+     "#800026"
+    ]
+   }
+  },
+  "bsi_2025": {
+   "tif": "bsi_2025.tif",
+   "png": "bsi_2025.png",
+   "label": "BSI 2025",
+   "legend": {
+    "min": -0.3,
+    "max": 0.2,
+    "colors": [
+     "#ffffe5",
+     "#ec7014",
+     "#662506"
+    ]
+   }
+  },
+  "lulc_2019": {
+   "tif": "lulc_2019.tif",
+   "png": "lulc_2019.png",
+   "label": "Land cover 2019",
+   "legend": {
+    "Tree cover": "#006400",
+    "Shrubland": "#ffbb22",
+    "Grassland": "#ffff4c",
+    "Cropland": "#f096ff",
+    "Built-up": "#fa0000",
+    "Bare / sparse vegetation": "#b4b4b4"
+   }
+  },
+  "lulc_2025": {
+   "tif": "lulc_2025.tif",
+   "png": "lulc_2025.png",
+   "label": "Land cover 2025",
+   "legend": {
+    "Tree cover": "#006400",
+    "Shrubland": "#ffbb22",
+    "Grassland": "#ffff4c",
+    "Cropland": "#f096ff",
+    "Built-up": "#fa0000",
+    "Bare / sparse vegetation": "#b4b4b4"
+   }
+  },
+  "ndvi_change_2019_2025": {
+   "tif": "ndvi_change_2019_2025.tif",
+   "png": "ndvi_change_2019_2025.png",
+   "label": "NDVI change 2019 to 2025",
+   "legend": {
+    "min": -0.3,
+    "max": 0.3,
+    "colors": [
+     "#a50026",
+     "#fdae61",
+     "#ffffbf",
+     "#a6d96a",
+     "#006837"
+    ]
+   }
+  },
+  "lulc_change_2019_2025": {
+   "tif": "lulc_change_2019_2025.tif",
+   "png": "lulc_change_2019_2025.png",
+   "label": "Land cover changed 2019 to 2025 (new class shown)",
+   "legend": null
+  },
+  "points_to_label": {
+   "csv": "points_to_label.csv",
+   "kml": "points_to_label.kml",
+   "year": 2025,
+   "n": 380,
+   "plan": {
+    "total": 380,
+    "by_class": {
+     "Tree cover": 81,
+     "Shrubland": 73,
+     "Grassland": 67,
+     "Cropland": 55,
+     "Built-up": 53,
+     "Bare / sparse vegetation": 51
+    },
+    "formula_n": 381,
+    "target_se": 0.0255,
+    "margin_pct": 5.0,
+    "min_per_class": 50
+   }
+  },
+  "mca_score": {
+   "tif": "mca_score.tif",
+   "png": "mca_score.png",
+   "label": "Multi-criteria score (0 low to 1 high)",
+   "legend": {
+    "min": 0,
+    "max": 1,
+    "colors": [
+     "#d7191c",
+     "#fdae61",
+     "#ffffbf",
+     "#a6d96a",
+     "#1a9641"
+    ]
+   }
+  },
+  "criterion_ndvi": {
+   "tif": "criterion_ndvi.tif",
+   "png": null,
+   "label": "criterion_ndvi",
+   "legend": null
+  },
+  "criterion_slope": {
+   "tif": "criterion_slope.tif",
+   "png": null,
+   "label": "criterion_slope",
+   "legend": null
+  },
+  "criterion_dist_water": {
+   "tif": "criterion_dist_water.tif",
+   "png": null,
+   "label": "criterion_dist_water",
+   "legend": null
+  },
+  "criterion_dist_built": {
+   "tif": "criterion_dist_built.tif",
+   "png": null,
+   "label": "criterion_dist_built",
+   "legend": null
+  },
+  "report": {
+   "pdf": "report.pdf"
+  }
+ },
+ "numbers": {
+  "scenes_2019": 8,
+  "coverage_pct_2019": 100.0,
+  "scenes_2025": 8,
+  "coverage_pct_2025": 100.0,
+  "mean_ndvi_2019": 0.494,
+  "mean_ndvi_2025": 0.561,
+  "lulc_ha_2019": {
+   "Tree cover": 6988.7,
+   "Shrubland": 4942.0,
+   "Grassland": 3408.8,
+   "Cropland": 1052.3,
+   "Built-up": 529.7,
+   "Bare / sparse vegetation": 242.2
+  },
+  "agreement_2019": {
+   "overall_pct": 53.7,
+   "kappa": 0.44,
+   "test_points": 1037,
+   "train_points": 2385,
+   "users_pct": {
+    "Tree cover": 47.0,
+    "Shrubland": 33.3,
+    "Grassland": 32.7,
+    "Cropland": 42.9,
+    "Built-up": 71.9,
+    "Bare / sparse vegetation": 84.7
+   },
+   "producers_pct": {
+    "Tree cover": 48.6,
+    "Shrubland": 32.6,
+    "Grassland": 31.8,
+    "Cropland": 41.7,
+    "Built-up": 80.1,
+    "Bare / sparse vegetation": 79.0
+   },
+   "classes": [
+    "Tree cover",
+    "Shrubland",
+    "Grassland",
+    "Cropland",
+    "Built-up",
+    "Bare / sparse vegetation"
+   ],
+   "confusion": [
+    [
+     87,
+     51,
+     24,
+     13,
+     4,
+     0
+    ],
+    [
+     50,
+     59,
+     47,
+     20,
+     5,
+     0
+    ],
+    [
+     25,
+     53,
+     56,
+     22,
+     15,
+     5
+    ],
+    [
+     16,
+     5,
+     29,
+     48,
+     14,
+     3
+    ],
+    [
+     2,
+     0,
+     9,
+     2,
+     141,
+     22
+    ],
+    [
+     5,
+     9,
+     6,
+     7,
+     17,
+     166
+    ]
+   ],
+   "importance": {
+    "B02": 0.091,
+    "B03": 0.094,
+    "B04": 0.109,
+    "B08": 0.076,
+    "B11": 0.086,
+    "B12": 0.122,
+    "NDVI": 0.159,
+    "MNDWI": 0.091,
+    "NDBI": 0.081,
+    "BSI": 0.091
+   }
+  },
+  "lulc_ha_2025": {
+   "Tree cover": 6645.6,
+   "Shrubland": 4822.0,
+   "Grassland": 3547.7,
+   "Cropland": 1149.8,
+   "Built-up": 709.5,
+   "Bare / sparse vegetation": 289.2
+  },
+  "agreement_2025": {
+   "overall_pct": 53.2,
+   "kappa": 0.44,
+   "test_points": 1037,
+   "train_points": 2385,
+   "users_pct": {
+    "Tree cover": 47.2,
+    "Shrubland": 40.5,
+    "Grassland": 37.2,
+    "Cropland": 51.8,
+    "Built-up": 57.0,
+    "Bare / sparse vegetation": 82.4
+   },
+   "producers_pct": {
+    "Tree cover": 47.5,
+    "Shrubland": 37.6,
+    "Grassland": 34.7,
+    "Cropland": 51.3,
+    "Built-up": 76.1,
+    "Bare / sparse vegetation": 69.0
+   },
+   "classes": [
+    "Tree cover",
+    "Shrubland",
+    "Grassland",
+    "Cropland",
+    "Built-up",
+    "Bare / sparse vegetation"
+   ],
+   "confusion": [
+    [
+     85,
+     50,
+     29,
+     5,
+     8,
+     2
+    ],
+    [
+     58,
+     68,
+     36,
+     14,
+     3,
+     2
+    ],
+    [
+     28,
+     39,
+     61,
+     27,
+     18,
+     3
+    ],
+    [
+     6,
+     9,
+     23,
+     59,
+     15,
+     3
+    ],
+    [
+     2,
+     1,
+     11,
+     7,
+     134,
+     21
+    ],
+    [
+     1,
+     1,
+     4,
+     2,
+     57,
+     145
+    ]
+   ],
+   "importance": {
+    "B02": 0.094,
+    "B03": 0.093,
+    "B04": 0.105,
+    "B08": 0.084,
+    "B11": 0.092,
+    "B12": 0.11,
+    "NDVI": 0.147,
+    "MNDWI": 0.104,
+    "NDBI": 0.083,
+    "BSI": 0.089
+   }
+  },
+  "transition_ha": {
+   "from": 2019,
+   "to": 2025,
+   "matrix": {
+    "Tree cover": {
+     "Tree cover": 6297.5,
+     "Shrubland": 148.8,
+     "Grassland": 310.2,
+     "Cropland": 116.5,
+     "Built-up": 87.8,
+     "Bare / sparse vegetation": 27.8
+    },
+    "Shrubland": {
+     "Tree cover": 129.9,
+     "Shrubland": 4528.7,
+     "Grassland": 142.4,
+     "Cropland": 57.5,
+     "Built-up": 64.5,
+     "Bare / sparse vegetation": 19.0
+    },
+    "Grassland": {
+     "Tree cover": 161.3,
+     "Shrubland": 100.8,
+     "Grassland": 3031.8,
+     "Cropland": 39.6,
+     "Built-up": 58.9,
+     "Bare / sparse vegetation": 16.5
+    },
+    "Cropland": {
+     "Tree cover": 30.7,
+     "Shrubland": 22.4,
+     "Grassland": 40.4,
+     "Cropland": 928.2,
+     "Built-up": 24.7,
+     "Bare / sparse vegetation": 5.9
+    },
+    "Built-up": {
+     "Tree cover": 18.7,
+     "Shrubland": 15.9,
+     "Grassland": 15.9,
+     "Cropland": 4.7,
+     "Built-up": 468.5,
+     "Bare / sparse vegetation": 6.0
+    },
+    "Bare / sparse vegetation": {
+     "Tree cover": 7.5,
+     "Shrubland": 5.5,
+     "Grassland": 7.1,
+     "Cropland": 3.2,
+     "Built-up": 5.1,
+     "Bare / sparse vegetation": 213.9
+    }
+   }
+  },
+  "changed_ha": 1695.2,
+  "change_rule": {
+   "ndvi_min": 0.15,
+   "ndvi_shift": 0.073
+  },
+  "mca_weights": {
+   "slope": 0.2,
+   "ndvi": 0.4,
+   "dist_water": 0.2,
+   "dist_built": 0.2
+  },
+  "mca_excluded": [
+   "Built-up",
+   "Water"
+  ],
+  "mca_class_ha": {
+   "Very high": 284.1,
+   "High": 6251.2,
+   "Moderate": 8322.9,
+   "Low": 1556.7,
+   "Very low": 39.4
+  },
+  "mca_excluded_ha": 709.5
+ },
+ "results_zip": "https://github.com/Graceemeruwa/forestmore/releases/download/analysis-gambari-demo/gambari-demo_results.zip"
+}

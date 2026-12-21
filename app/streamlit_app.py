@@ -6,6 +6,8 @@ Reads the results the workflow writes to results/<site>/.
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import sys
 import tempfile
@@ -22,7 +24,42 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import plotly.express as px  # noqa: E402
 import plotly.graph_objects as go  # noqa: E402
+import plotly.io as pio  # noqa: E402
+
+# readable charts: larger, darker text everywhere (feedback: labels were too small)
+pio.templates["geoforest"] = go.layout.Template(layout=dict(
+    font=dict(size=15, color="#1d2b20"), title=dict(font=dict(size=17, color="#14261a")),
+    xaxis=dict(title=dict(font=dict(size=15)), tickfont=dict(size=14, color="#1d2b20")),
+    yaxis=dict(title=dict(font=dict(size=15)), tickfont=dict(size=14, color="#1d2b20")),
+    legend=dict(font=dict(size=14)), hoverlabel=dict(font=dict(size=14))))
+pio.templates.default = "plotly_white+geoforest"
+
+
+def _readable(fig):
+    """Streamlit's chart theme overrides template fonts, so set them on the figure itself."""
+    try:
+        fig.update_layout(font=dict(size=15, color="#1d2b20"), legend=dict(font=dict(size=14)),
+                          hoverlabel=dict(font=dict(size=14)))
+        if fig.layout.title and fig.layout.title.text:
+            fig.update_layout(title=dict(font=dict(size=17, color="#14261a")))
+        fig.update_xaxes(tickfont=dict(size=14, color="#1d2b20"), title_font=dict(size=15, color="#1d2b20"))
+        fig.update_yaxes(tickfont=dict(size=14, color="#1d2b20"), title_font=dict(size=15, color="#1d2b20"))
+        fig.update_traces(textfont=dict(size=14), selector=dict(type="bar"))
+    except Exception:
+        pass
+    return fig
+
+
 import streamlit as st  # noqa: E402
+
+_st_plotly_chart = st.plotly_chart
+
+
+def _plotly_chart(fig, *a, **k):
+    return _st_plotly_chart(_readable(fig), *a, **k)
+
+
+st.plotly_chart = _plotly_chart
 from streamlit_folium import st_folium  # noqa: E402
 
 def _fresh_plantmore():
@@ -71,9 +108,10 @@ NICE = {"zone": "Zone", "area_ha": "Area (ha)", "mapped_ha": "Mapped (ha)", "wat
         "seedlings": "Seedlings", "trees": "Trees", "trees_per_ha": "Trees per ha", "flight": "Flight",
         "season": "Season", "green_cover_ha": "Green cover (ha)", "green_cover_pct_of_land": "Green cover (% of land)",
         }
-SAT_PAGES = ["Overview", "Vegetation indices", "Change analysis", "Downloads", "Add a site", "About and methods"]
+SAT_PAGES = ["Overview", "Vegetation indices", "Change analysis", "Downloads", "Image analysis", "Add a site",
+             "About and methods"]
 PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and species", "Management zones",
-         "Planting planner", "Downloads", "Add a site", "About and methods"]
+         "Planting planner", "Downloads", "Image analysis", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
                    initial_sidebar_state="auto")
@@ -942,7 +980,7 @@ def cover_donut(f=None):
     fig.update_traces(textinfo="percent", textposition="inside", hovertemplate="%{label}: %{value:.1f} ha<extra></extra>",
                       sort=False)
     fig.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10), title_x=0,
-                      legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.02, yanchor="top", font=dict(size=11)))
+                      legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.02, yanchor="top", font=dict(size=14)))
     st.plotly_chart(fig, use_container_width=True)
 
 
@@ -1671,7 +1709,7 @@ def _upload_password():
     return None
 
 
-def add_site_unlocked() -> bool:
+def add_site_unlocked(what: str = "Adding a site") -> bool:
     """Adding a site needs the password set in the app's secrets (upload_password). Viewing needs none."""
     import hmac
 
@@ -1679,10 +1717,10 @@ def add_site_unlocked() -> bool:
         return True
     pw = _upload_password()
     if not pw:
-        st.info("Adding sites is switched off for this app. Contact the GeoForest team to add a site.")
+        st.info(f"{what} is switched off for this app. Contact the GeoForest team.")
         return False
-    st.markdown("Adding a site starts processing on the project's servers, so it needs the team's password.")
-    typed = st.text_input("Password", type="password", key="add-site-pw")
+    st.markdown(f"{what} starts processing on the project's servers, so it needs the team's password.")
+    typed = st.text_input("Password", type="password", key="add-site-pw" if what == "Adding a site" else "an-pw")
     if typed:
         if hmac.compare_digest(typed.encode(), pw.encode()):
             st.session_state["can_add"] = True
@@ -1970,7 +2008,8 @@ the drone image at 0.5 m: a cell is open when under {OPEN_MAX_PCT}% of it is gre
                     "cross-validation; area-weighted overall accuracy with 95% interval, Olofsson et al. 2014)")
         t = pd.read_csv(acc)
         t["Flight"] = t["Flight"].map(lambda f_: short(f_))
-        st.dataframe(t.fillna(""), hide_index=True, use_container_width=True)
+        t = t.apply(lambda c: c.map(lambda v: "" if pd.isna(v) else (f"{v:g}" if isinstance(v, float) else str(v))))
+        st.dataframe(t, hide_index=True, use_container_width=True)
         st.caption("Vegetation means green vegetation; dry grass and leafless shrubs count as no vegetation.")
     rows = pd.DataFrame([{"Flight": label(f),
                           "Image detail (cm)": round(100 * site.summaries[f].get("source_resolution_m", np.nan), 1),
@@ -2263,13 +2302,524 @@ site (Add a site, "Drone and satellite").
     references_block()
 
 
+
+# ---------------------------------------------------------------- Image analysis (automatic processing)
+
+ANALYSIS_DIR = RESULTS / "analysis"
+WDPA_URL = "https://services5.arcgis.com/Mj0hjvkNtV7NRhA7/arcgis/rest/services/WDPA_v0/FeatureServer/1/query"
+
+
+def wdpa_search(text: str, iso3: str = "") -> list[dict]:
+    """Protected areas whose name contains `text` (WDPA, UNEP-WCMC, public ArcGIS service)."""
+    import urllib.parse
+    import urllib.request
+
+    t = text.replace("'", "''").strip()
+    where = f"(UPPER(name) LIKE UPPER('%{t}%') OR UPPER(name_eng) LIKE UPPER('%{t}%'))"
+    if iso3.strip():
+        where += f" AND iso3 = '{iso3.strip().upper()[:3]}'"
+    q = urllib.parse.urlencode({"where": where, "outFields": "site_id,name,desig_eng,iso3,gis_area",
+                                "returnGeometry": "false", "resultRecordCount": 50, "f": "json"})
+    with urllib.request.urlopen(f"{WDPA_URL}?{q}", timeout=20) as r:
+        data = json.loads(r.read())
+    return [f["attributes"] for f in data.get("features", [])]
+
+
+def wdpa_boundary(site_id: int):
+    import urllib.parse
+    import urllib.request
+
+    q = urllib.parse.urlencode({"where": f"site_id = {int(site_id)}", "outFields": "site_id,name", "outSR": 4326,
+                                "returnGeometry": "true", "f": "geojson"})
+    with urllib.request.urlopen(f"{WDPA_URL}?{q}", timeout=60) as r:
+        gj = r.read().decode()
+    g = gpd.read_file(io.StringIO(gj))
+    if g.empty:
+        raise ValueError("WDPA returned no shape for this area")
+    return g[["geometry"]].dissolve()
+
+
+def png_data_url(path) -> str:
+    import base64
+
+    return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode()
+
+
+def github_text(repo, token, path) -> str | None:
+    import base64
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/contents/{path}?ref=main",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                                          "User-Agent": "geoforest"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return base64.b64decode(json.loads(r.read())["content"]).decode()
+    except urllib.error.HTTPError:
+        return None
+
+
+def track_analysis(max_minutes: int = 90):
+    import time
+
+    job = st.session_state.get("pending_analysis")
+    token, repo, _ = github_settings()
+    if not job or not token:
+        return
+    bar = st.progress(0.02, text=f"{job['title']}: waiting for the processing server…")
+    t0 = time.time()
+    while time.time() - t0 < max_minutes * 60:
+        txt = github_text(repo, token, f"results/analysis/{job['id']}/status.json")
+        s = json.loads(txt) if txt else {}
+        if s.get("state") == "done":
+            bar.progress(1.0, text=f"{job['title']}: ready")
+            st.session_state.pop("pending_analysis", None)
+            st.success("Done. The results appear below within a minute (refresh the page if needed).")
+            return
+        if s.get("state") == "failed":
+            bar.progress(1.0, text=f"{job['title']}: stopped")
+            st.session_state.pop("pending_analysis", None)
+            st.error(f"The analysis stopped: {s.get('error', 'unknown error')}")
+            return
+        if s:
+            frac = 0.05 + 0.9 * s.get("done", 0) / max(s.get("total", 1), 1)
+            bar.progress(min(frac, 0.95), text=f"{job['title']}: {s.get('step', 'working')}…")
+        time.sleep(15)
+    st.info("Still running. Check back later; the results will appear in the list below.")
+
+
+def new_analysis_form():
+    from plantmore import analysis as AN
+    from plantmore.aoi import load_boundary
+    from plantmore.sites import commit_files, slugify
+
+    if st.session_state.get("pending_analysis"):
+        track_analysis()
+        return
+    if not add_site_unlocked("Starting an analysis"):
+        return
+    title = st.text_input("Name of the analysis", placeholder="e.g. Omo Forest Reserve land cover")
+    src = st.radio("Boundary", ["Upload a file", "Search the World Database on Protected Areas (WDPA)"],
+                   horizontal=True, key="an-src")
+    bnd = None
+    if src == "Upload a file":
+        f = st.file_uploader("Zipped shapefile, KML/KMZ, GeoJSON or GeoPackage",
+                             type=["zip", "kml", "kmz", "geojson", "json", "gpkg"], key="an-file")
+        if f is not None:
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    p = Path(td) / f.name
+                    p.write_bytes(f.getvalue())
+                    bnd = load_boundary(p)
+            except Exception as e:
+                st.error(f"Could not read the boundary: {e}")
+    else:
+        c1, c2, c3 = st.columns([3, 1, 1])
+        q = c1.text_input("Protected area name", placeholder="e.g. Omo, Kainji, Old Oyo", key="an-wq")
+        iso = c2.text_input("Country (ISO3, optional)", value="NGA", key="an-iso")
+        if c3.button("Search", key="an-wsearch") and q.strip():
+            try:
+                st.session_state["wdpa_hits"] = wdpa_search(q, iso)
+            except Exception as e:
+                st.error(f"WDPA search failed: {type(e).__name__}: {e}")
+        hits = st.session_state.get("wdpa_hits") or []
+        if hits:
+            lab = {f"{h['name']} ({h.get('desig_eng') or ''}, {h.get('iso3')}, {h.get('gis_area') or 0:,.1f} km²)":
+                   h["site_id"] for h in hits}
+            pick = st.selectbox("Protected area", list(lab), key="an-wpick")
+            sid = lab[pick]
+            if st.session_state.get("wdpa_id") != sid:
+                try:
+                    st.session_state["wdpa_shape"] = wdpa_boundary(sid).to_json()
+                    st.session_state["wdpa_id"] = sid
+                except Exception as e:
+                    st.error(f"Could not fetch the boundary: {e}")
+            if st.session_state.get("wdpa_shape"):
+                bnd = gpd.read_file(io.StringIO(st.session_state["wdpa_shape"]))
+                if not title:
+                    title = pick.split(" (")[0]
+        elif "wdpa_hits" in st.session_state:
+            st.caption("No protected area found with that name.")
+    if bnd is not None:
+        ha = float(bnd.to_crs(bnd.estimate_utm_crs()).area.sum() / 1e4)
+        x0, y0, x1, y1 = bnd.to_crs(4326).total_bounds
+        m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], tiles=None, control_scale=True)
+        folium.TileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                         attr="Esri World Imagery").add_to(m)
+        folium.GeoJson(bnd.to_crs(4326), style_function=lambda f: {"color": "#ffd400", "weight": 2,
+                                                                    "fill": False}).add_to(m)
+        m.fit_bounds([[y0, x0], [y1, x1]])
+        show_map(m, key="an-preview", height=320)
+        res = next((r for lim, r in AN.RES_STEPS if ha <= lim), None)
+        (st.success if res else st.error)(
+            f"Boundary: {ha:,.1f} ha" + (f", processed at {res:.0f} m pixels" if res else
+                                         f" (the limit is {AN.MAX_HA:,} ha)"))
+
+    this_year = pd.Timestamp.today().year
+    last = this_year if pd.Timestamp.today() >= pd.Timestamp(f"{this_year}-10-31") else this_year - 1
+    c1, c2 = st.columns(2)
+    years = c1.multiselect("Years (one image per year)", list(range(2017, last + 1)), default=[2021, last],
+                           key="an-years")
+    season = c2.selectbox("Season of the image", ["Dry season (December)", "Rainy season (July)"], key="an-season")
+    st.markdown("**Processes**")
+    procs = [k for k, lab in AN.PROCESSES.items() if st.checkbox(lab, value=True, key=f"an-p-{k}")]
+    margin = AN.DEFAULT_MARGIN_PCT
+    if "accuracy" in procs:
+        margin = st.select_slider(
+            "Accuracy precision (sets how many points to label)", options=[10.0, 7.5, 5.0, 4.0, 3.0],
+            value=AN.DEFAULT_MARGIN_PCT, format_func=lambda m: f"± {m:g}%", key="an-margin",
+            help="Margin of error of overall accuracy at 95% confidence. ± 5% is the usual choice (about 200 "
+                 "points); ± 3% needs about 550. Every class gets at least 50 points (Olofsson et al. 2014).")
+    crit, excl = {}, []
+    if "mca" in procs:
+        with st.expander("Multi-criteria analysis settings", expanded=True):
+            st.caption("Each criterion is scaled from 0 to 1 within the area; the score is the weighted average. "
+                       "Weight 0 leaves a criterion out.")
+            for k, (lab, d, w) in AN.CRITERIA.items():
+                a, b, c = st.columns([3, 1, 2])
+                a.markdown(f"{lab}")
+                wt = b.number_input("Weight", 0.0, 10.0, float(w), 0.5, key=f"an-w-{k}", label_visibility="collapsed")
+                dr = c.selectbox("Better when", ["lower", "higher"], index=0 if d == "lower" else 1, key=f"an-d-{k}",
+                                 label_visibility="collapsed", format_func=lambda x: f"better when {x}")
+                crit[k] = {"weight": wt, "direction": dr}
+            excl = st.multiselect("Leave out these land covers (constraints)", [v[0] for v in AN.LULC.values()],
+                                  default=["Water", "Built-up"], key="an-excl")
+    if not st.button("Run the analysis", type="primary", key="an-go"):
+        return
+    problems = []
+    if not title.strip():
+        problems.append("give the analysis a name")
+    if bnd is None:
+        problems.append("add a boundary")
+    if not years:
+        problems.append("choose at least one year")
+    if not procs:
+        problems.append("tick at least one process")
+    if "mca" in procs and not any(v["weight"] > 0 for v in crit.values()):
+        problems.append("give at least one criterion a weight above 0")
+    if problems:
+        st.error("Please " + "; ".join(problems) + ".")
+        return
+    jid = f"{slugify(title)[:40]}-{pd.Timestamp.utcnow():%Y%m%d%H%M}"
+    import yaml
+
+    job = {"id": jid, "title": title.strip(), "years": sorted(int(y) for y in years), "processes": procs,
+           "center": "12-15" if season.startswith("Dry") else "07-15"}
+    if "mca" in procs:
+        job["mca"] = {"criteria": crit, "exclude": excl}
+    if "accuracy" in procs:
+        job["accuracy"] = {"margin_pct": float(margin)}
+    files = {f"analysis_jobs/{jid}.yaml": yaml.safe_dump(job, sort_keys=False).encode(),
+             f"analysis_jobs/{jid}.geojson": bnd.to_crs(4326)[["geometry"]].to_json().encode()}
+    token, repo, problem = github_settings()
+    if problem or not token:
+        st.error(problem or "No GitHub token in the app's secrets.")
+        return
+    try:
+        commit_files(files, repo, token, f"Image analysis {title}")
+    except Exception as e:
+        st.error(f"Could not start the analysis: {github_error(e, repo)}")
+        return
+    st.session_state["pending_analysis"] = {"id": jid, "title": title.strip()}
+    track_analysis()
+
+
+NOT_SURE = "Not sure / can't tell"
+
+
+def _square(lat, lon, res_m):
+    """Corners of the image pixel around a point (lat/lon), for the labelling map."""
+    import math
+
+    dlat = res_m / 2 / 111_320
+    dlon = res_m / 2 / (111_320 * max(math.cos(math.radians(lat)), 0.01))
+    return [[lat - dlat, lon - dlon], [lat - dlat, lon + dlon], [lat + dlat, lon + dlon], [lat + dlat, lon - dlon]]
+
+
+def analysis_labelling(out: Path, s: dict):
+    """Label the accuracy points in the app (blind to the map class), with live area-weighted accuracy."""
+    from plantmore import analysis as AN
+
+    pts = pd.read_csv(out / "points_to_label.csv", dtype={"reference_class": str}).fillna("")
+    key = pd.read_csv(out / "sample_key.csv")
+    yr = s["outputs"]["points_to_label"]["year"]
+    areas = s["numbers"][f"lulc_ha_{yr}"]
+    classes = list(areas) + [NOT_SURE]
+    res = float(s.get("res_m", 10))
+    store = st.session_state.setdefault("an_labels", {}).setdefault(out.name, {})
+    saved = out / "labels.csv"
+    if saved.exists() and not st.session_state.get(f"an-loaded-{out.name}"):
+        for r in pd.read_csv(saved, dtype=str).fillna("").itertuples(index=False):
+            if r.reference_class:
+                store.setdefault(r.point_id, r.reference_class)
+        st.session_state[f"an-loaded-{out.name}"] = True
+
+    st.markdown(f"Look at the ground **inside the yellow square** (one {res:.0f} m image pixel) and choose the land "
+                f"cover you see. The map's own class is hidden so that your labels are independent. The background "
+                f"is recent high-resolution imagery, which may be from a different date than the {yr} image: label "
+                f"what was most likely there in {yr}, or choose '{NOT_SURE}'.")
+    ids = list(pts["point_id"])
+    done = sum(1 for p_ in ids if p_ in store)
+    st.progress(done / max(len(ids), 1), text=f"{done} of {len(ids)} points labelled")
+    ki = f"an-i-{out.name}"
+    if ki not in st.session_state:
+        todo = [i for i, p_ in enumerate(ids) if p_ not in store]
+        st.session_state[ki] = todo[0] if todo else 0
+    i = min(st.session_state[ki], len(ids) - 1)
+    r = pts.iloc[i]
+    pid = r["point_id"]
+    c = st.columns([3, 2])
+    with c[0]:
+        m = folium.Map(location=[r["lat"], r["lon"]], zoom_start=18, max_zoom=20, tiles=None, control_scale=True)
+        folium.TileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                         attr="Esri World Imagery", max_zoom=20, max_native_zoom=19).add_to(m)
+        folium.Polygon(_square(r["lat"], r["lon"], res), color="#ffd400", weight=3, fill=False).add_to(m)
+        folium.Circle([r["lat"], r["lon"]], radius=max(res * 3, 30), color="#ffffff", weight=1, dash_array="4",
+                      fill=False).add_to(m)
+        show_map(m, key=f"an-lab-map-{out.name}-{pid}", height=440)
+        st.caption(f"{pid}: {r['lat']:.6f}, {r['lon']:.6f} (the dashed circle helps you find the square when zoomed out)")
+    with c[1]:
+        st.markdown(f"#### Point {pid} ({i + 1} of {len(ids)})")
+        cur = store.get(pid)
+        if cur:
+            st.caption(f"Labelled: {cur}")
+
+        def choose(cls):
+            store[pid] = cls
+            nxt = [j for j in list(range(i + 1, len(ids))) + list(range(0, i)) if ids[j] not in store]
+            st.session_state[ki] = nxt[0] if nxt else i
+
+        for cls in classes:
+            st.button(cls, key=f"an-c-{out.name}-{pid}-{cls}", on_click=choose, args=(cls,), use_container_width=True,
+                      type="primary" if cur == cls else "secondary")
+        n2 = st.columns(2)
+        n2[0].button("Previous", key=f"an-prev-{out.name}", use_container_width=True, disabled=i == 0,
+                     on_click=lambda: st.session_state.__setitem__(ki, max(i - 1, 0)))
+        n2[1].button("Next", key=f"an-next-{out.name}", use_container_width=True, disabled=i == len(ids) - 1,
+                     on_click=lambda: st.session_state.__setitem__(ki, min(i + 1, len(ids) - 1)))
+
+    lab = pts[["point_id", "lon", "lat"]].copy()
+    lab["reference_class"] = lab["point_id"].map(lambda p_: store.get(p_, ""))
+    usable = lab[(lab.reference_class != "") & (lab.reference_class != NOT_SURE)]
+    plan = s["outputs"]["points_to_label"].get("plan")
+    planned = key["map_class"].value_counts().to_dict()
+    min_pc = (plan or {}).get("min_per_class", AN.MIN_PER_CLASS)
+    need = {c: min(min_pc, n) for c, n in planned.items()}
+    got = usable.merge(key, on="point_id")["map_class"].value_counts().to_dict()
+    short_cls = [c for c in planned if got.get(c, 0) < need[c]]
+    attempted = int((lab.reference_class != "").sum())
+    valid = attempted == len(lab) and not short_cls
+    margin = (plan or {}).get("margin_pct")
+    if valid:
+        st.success(f"Sample complete: {len(usable)} usable labels" +
+                   (f", sized for ± {margin:g}% at 95% confidence" if margin else "") +
+                   ", every class has at least its minimum. The accuracy below is final.")
+    else:
+        st.warning(f"Preliminary: {attempted} of {len(lab)} points labelled" +
+                   (f" (sample sized for ± {margin:g}% at 95% confidence)" if margin else "") +
+                   (". Classes still below their minimum: " + ", ".join(short_cls) if short_cls else "") + ".")
+    if len(usable) >= 10:
+        oa, ci, t = AN.olofsson(usable, key, areas)
+        k1, k2 = st.columns([1, 2])
+        k1.metric("Overall accuracy (area-weighted)" + ("" if valid else ", preliminary"), f"{oa}% ± {ci}",
+                  help=f"From {len(usable)} labelled points (Olofsson et al. 2014); '{NOT_SURE}' points are left out.")
+        t = t.merge(pd.DataFrame({"Class": list(planned), "Points planned": list(planned.values())}), on="Class",
+                    how="right")
+        t = t[["Class", "Points planned", "Points", "User's accuracy (%)"]].rename(columns={"Points": "Labelled"})
+        t["Labelled"] = t["Labelled"].fillna(0).astype(int)
+        k2.dataframe(t, hide_index=True, use_container_width=True)
+    else:
+        st.caption("A preliminary accuracy is shown once 10 points are labelled.")
+    if plan:
+        st.caption(f"Number of points: {plan['formula_n']} from the precision target (Olofsson et al. 2014, "
+                   f"standard error {plan['target_se']}), at least {min_pc} per class, the rest shared by mapped "
+                   f"area: {plan['total']} points in all.")
+
+    a1, a2, a3 = st.columns(3)
+    a1.download_button(f"Download labels ({done} of {len(ids)})", lab.to_csv(index=False).encode(),
+                       f"{out.name}_labels.csv", "text/csv", key=f"an-dl-{out.name}")
+    if a2.button("Save labels to the project", key=f"an-save-{out.name}",
+                 help="Keeps the labels with this analysis so anyone can continue or see the accuracy"):
+        token, repo, problem = github_settings()
+        if not st.session_state.get("can_add"):
+            st.warning("Saving needs the team's password: enter it under 'New analysis' first.")
+        elif problem or not token:
+            st.error(problem or "No GitHub token in the app's secrets.")
+        else:
+            from plantmore.sites import commit_files
+
+            try:
+                commit_files({f"results/analysis/{out.name}/labels.csv": lab.to_csv(index=False).encode()}, repo, token,
+                             f"Labels for analysis {out.name} ({done} points)")
+                st.success("Saved. They load automatically for anyone who opens this analysis (after the app updates).")
+            except Exception as e:
+                st.error(f"Could not save: {github_error(e, repo)}")
+    with a3.popover("Other ways"):
+        st.download_button("Points for Google Earth (KML)", (out / "points_to_label.kml").read_bytes(),
+                           f"{out.name}_points.kml", key=f"an-kml-{out.name}")
+        up = st.file_uploader("Load labels from a CSV", type=["csv"], key=f"an-up-{out.name}")
+        if up is not None and st.button("Load", key=f"an-load-{out.name}"):
+            for rr in pd.read_csv(up, dtype=str).fillna("").itertuples(index=False):
+                if getattr(rr, "reference_class", ""):
+                    store[rr.point_id] = rr.reference_class
+            st.rerun()
+
+
+def analysis_results():
+    from plantmore import analysis as AN
+
+    done = []
+    for d in sorted(ANALYSIS_DIR.glob("*/summary.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            done.append((d.parent, json.loads(d.read_text())))
+        except Exception:
+            pass
+    if not done:
+        st.info("No finished analyses yet.")
+        return
+    names = {f"{s.get('title') or p.name}  ({p.name.rsplit('-', 1)[-1][:8]})": (p, s) for p, s in done}
+    pick = st.selectbox("Analysis", list(names), key="an-pick")
+    out, s = names[pick]
+    n = s["numbers"]
+    c = st.columns(4)
+    c[0].metric("Area", f"{s['area_ha']:,.0f} ha", help=f"Processed at {s.get('res_m', 10):.0f} m pixels")
+    c[1].metric("Years", f"{s['years'][0]}–{str(s['years'][-1])[2:]}" if len(s["years"]) > 1 else str(s["years"][0]),
+                help=", ".join(map(str, s["years"])))
+    c[2].metric("Images used", " + ".join(str(n.get(f"scenes_{y}", "-")) for y in s["years"]),
+                help="Sentinel-2 scenes in each year's cloud-free composite")
+    if f"mean_ndvi_{s['years'][-1]}" in n:
+        c[3].metric(f"Mean NDVI {s['years'][-1]}", f"{n[f'mean_ndvi_{s['years'][-1]}']:.2f}")
+
+    layers = {o["label"]: (k, o) for k, o in s["outputs"].items() if o.get("png")}
+    if layers:
+        default = next((i for i, l in enumerate(layers) if l.startswith("Land cover")), 0)
+        lay = st.selectbox("Map", list(layers), index=default, key="an-layer")
+        k, o = layers[lay]
+        (y0, x0), (y1, x1) = s["bounds"]
+        m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], tiles=None, control_scale=True, max_zoom=19)
+        folium.TileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                         attr="Esri World Imagery", name="Satellite basemap").add_to(m)
+        if s.get("overlay_bounds"):
+            (by0, bx0), (by1, bx1) = s["overlay_bounds"]
+        else:                                    # older results: bounds from the GeoTIFF
+            import rasterio
+            from rasterio.warp import transform_bounds
+
+            with rasterio.open(out / o["tif"]) as r:
+                bx0, by0, bx1, by1 = transform_bounds(r.crs, 4326, *r.bounds)
+        folium.raster_layers.ImageOverlay(png_data_url(out / o["png"]), bounds=[[by0, bx0], [by1, bx1]],
+                                          name=lay, opacity=0.85).add_to(m)
+        if (out / "boundary.geojson").exists():
+            folium.GeoJson(str(out / "boundary.geojson"), name="Boundary",
+                           style_function=lambda f: {"color": "#ffffff", "weight": 2, "fill": False}).add_to(m)
+        m.fit_bounds([[y0, x0], [y1, x1]])
+        show_map(m, key=f"an-map-{out.name}-{k}", height=520)
+        leg = o.get("legend")
+        if leg and "min" in leg:
+            grad = ", ".join(leg["colors"])
+            st.markdown(f"<div style='height:12px;border-radius:6px;background:linear-gradient(to right,{grad})'></div>"
+                        f"<div style='display:flex;justify-content:space-between;font-size:0.9rem;font-weight:600'>"
+                        f"<span>{leg['min']}</span><span>{leg['max']}</span></div>", unsafe_allow_html=True)
+        elif leg:
+            st.markdown(" ".join(f"<span style='background:{c};color:{'#000' if c in ('#ffff4c', '#ffbb22', '#f0f0f0', '#fae6a0', '#b4b4b4') else '#fff'};"
+                                 f"padding:3px 10px;border-radius:10px;margin-right:4px;font-size:0.9rem;font-weight:600'>{l}</span>"
+                                 for l, c in leg.items()), unsafe_allow_html=True)
+
+    for y in s["years"]:
+        if f"lulc_ha_{y}" in n:
+            st.markdown(f"**Land cover {y}**")
+            t = pd.DataFrame({"Class": list(n[f"lulc_ha_{y}"]), "Area (ha)": list(n[f"lulc_ha_{y}"].values())})
+            t["Share (%)"] = (100 * t["Area (ha)"] / max(t["Area (ha)"].sum(), 1e-9)).round(1)
+            a = n.get(f"agreement_{y}")
+            if a:
+                t["User's accuracy (%)"] = t["Class"].map(a["users_pct"])
+                t["Producer's accuracy (%)"] = t["Class"].map(a["producers_pct"])
+                st.caption(f"Agreement with ESA WorldCover 2021: {a['overall_pct']}% overall, kappa {a['kappa']} "
+                           f"({a['test_points']} held-out points). For accuracy against reference data, label the "
+                           f"points under 'Accuracy assessment' below.")
+            st.dataframe(t, hide_index=True, use_container_width=True)
+    if "transition_ha" in n:
+        tr = n["transition_ha"]
+        st.markdown(f"**Land cover change {tr['from']} to {tr['to']}** (ha; rows {tr['from']}, columns {tr['to']}); "
+                    f"{n.get('changed_ha', 0):,} ha changed class")
+        if n.get("change_rule"):
+            st.caption(f"Counted as change only where the class differs and NDVI changed by at least "
+                       f"{n['change_rule']['ndvi_min']} beyond the site-wide shift of "
+                       f"{n['change_rule']['ndvi_shift']:+.3f}.")
+        st.dataframe(pd.DataFrame(tr["matrix"]).T, use_container_width=True)
+    if "mca_class_ha" in n:
+        st.markdown("**Multi-criteria analysis**")
+        mt = pd.DataFrame({"Score class": list(n["mca_class_ha"]) + ["Left out (constraints)"],
+                           "Area (ha)": list(n["mca_class_ha"].values()) + [n.get("mca_excluded_ha", 0)]})
+        mt["Share (%)"] = (100 * mt["Area (ha)"] / max(mt["Area (ha)"].sum(), 1e-9)).round(1)
+        st.dataframe(mt, hide_index=True, use_container_width=True)
+        st.caption("Weights: " + ", ".join(f"{AN.CRITERIA.get(k2, (k2,))[0]} {w}" for k2, w in n["mca_weights"].items())
+                   + (". Left out: " + ", ".join(n["mca_excluded"]) if n.get("mca_excluded") else "") +
+                   ". Classes: very low < 0.2, low 0.2-0.4, moderate 0.4-0.6, high 0.6-0.8, very high ≥ 0.8.")
+
+    if "points_to_label" in s["outputs"]:
+        with st.expander("Accuracy assessment: label the points", expanded=False):
+            analysis_labelling(out, s)
+
+    d1, d2 = st.columns(2)
+    if s.get("results_zip"):
+        d1.link_button("Download all results (zip: GeoTIFFs, tables, report)", s["results_zip"], type="primary")
+    else:
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(out.iterdir()):
+                if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson", ".json"):
+                    z.write(f, f.name)
+        d1.download_button("Download all results (zip: GeoTIFFs, tables, report)", buf.getvalue(), f"{out.name}.zip",
+                           "application/zip", type="primary")
+    if (out / "report.pdf").exists():
+        d2.download_button("Report (PDF)", (out / "report.pdf").read_bytes(), f"{out.name}_report.pdf",
+                           "application/pdf")
+
+
+def page_analysis():
+    st.subheader("Image analysis")
+    st.caption("Automatic processing of free satellite images (Sentinel-2, ESA WorldCover, Copernicus DEM) for any "
+               "boundary: indices, land use / land cover with accuracy, change and multi-criteria analysis.")
+    t1, t2, t3 = st.tabs(["Results", "New analysis", "How it works"])
+    with t2:
+        new_analysis_form()
+    with t3:
+        st.markdown("""
+- **Boundary**: uploaded by the user, or taken from the World Database on Protected Areas (WDPA, UNEP-WCMC).
+- **Images**: Sentinel-2 L2A, one composite per year: the median of cloud-free looks within 45 days of mid-December
+  (dry season) or mid-July (rainy season). Pixel size 10 m up to 20,000 ha, 20 m up to 80,000 ha, 30 m above.
+- **Indices**: NDVI (greenness), MNDWI (water), NDBI (built-up), BSI (bare soil).
+- **Land use / land cover**: Random Forest (200 trees) on the six Sentinel-2 bands and four indices, trained on a
+  stratified random sample of ESA WorldCover 2021 classes within the area.
+- **Accuracy**: overall accuracy, kappa, user's and producer's accuracy on 30% of the sample points held out from
+  training. For an accuracy assessment against reference data, label the stratified random points (50 per class)
+  in the app on high-resolution imagery, blind to the map class (or in Google Earth with the KML): the app returns
+  area-weighted overall accuracy with its 95% interval and user's accuracy per class (Olofsson et al. 2014).
+- **Change**: land cover transition matrix (ha) and NDVI difference between the first and last year. A pixel
+  changes class only where the classification differs and NDVI changed by at least 0.15 beyond the site-wide
+  shift between the two years (from rainfall or image timing); elsewhere it keeps its first-year class.
+- **Multi-criteria analysis**: weighted linear combination of criteria scaled 0 to 1 within the area (slope and
+  elevation from the Copernicus DEM GLO-30; NDVI; distance to water and to built-up areas), with land covers chosen
+  as constraints left out. Scores are grouped into five classes.
+- **Processing** runs on GitHub Actions; a job takes about 2 minutes for a small site and up to about an hour for
+  a large reserve.
+""")
+    with t1:
+        analysis_results()
+
+
 if SAT_ONLY:
     {"Overview": page_sat_overview, "Change analysis": page_sat_change, "Vegetation indices": page_indices,
-     "Downloads": page_sat_downloads, "Add a site": page_add_site, "About and methods": page_sat_about}[page]()
+     "Downloads": page_sat_downloads, "Image analysis": page_analysis, "Add a site": page_add_site, "About and methods": page_sat_about}[page]()
 else:
     {
         "Overview": page_overview, "Map": page_map, "Change analysis": page_change, "Trees and species": page_trees,
         "Management zones": page_zones, "Planting planner": page_planner, "Vegetation indices": page_indices,
-        "Downloads": page_downloads, "Add a site": page_add_site, "About and methods": page_about,
+        "Downloads": page_downloads, "Image analysis": page_analysis, "Add a site": page_add_site,
+        "About and methods": page_about,
     }[page]()
 release_memory()
