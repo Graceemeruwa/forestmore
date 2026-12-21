@@ -158,6 +158,7 @@ def composite(boundary, center: str, transform, shape, crs, days: int = 45, log=
     items = [it for group in tiles.values() for it in group[:per]]
     log(f"{center}: {len(items)} scenes from {len(tiles)} tile(s) in {start}..{end}")
     stacks = {b: [] for b in BANDS}
+    used = []
     for it in items:
         try:
             scl = _warp(it.assets["SCL"].href, transform, shape, crs, dtype="uint8")
@@ -172,6 +173,7 @@ def composite(boundary, center: str, transform, shape, crs, days: int = 45, log=
                 a = (a - off) / 10000.0
                 a[~clear | (a <= 0)] = np.nan
                 stacks[b].append(a)
+            used.append(it.datetime.strftime("%Y-%m-%d") if getattr(it, "datetime", None) else it.id)
         except Exception as e:  # one bad scene should not stop the job
             log(f"  skip {it.id}: {type(e).__name__}: {e}")
     if not stacks["B04"]:
@@ -185,6 +187,8 @@ def composite(boundary, center: str, transform, shape, crs, days: int = 45, log=
             out[b] = np.nanmedian(np.stack(stacks[b]), axis=0).astype("float32")
         out["n"] = np.isfinite(np.stack(stacks["B04"])).sum(0).astype("int16")
     out["scenes"] = len(stacks["B04"])
+    out["dates"] = sorted(set(used))
+    out["window"] = [start, end]
     return out
 
 
@@ -378,6 +382,110 @@ def mca(layers: dict, spec: dict, inside: np.ndarray, excluded: np.ndarray) -> t
     return score, {k: round(float(v["weight"]) / wsum, 3) for k, v in use.items()}
 
 
+LAYER_INFO = {
+    "ndvi": "NDVI (Normalised Difference Vegetation Index) = (NIR - Red) / (NIR + Red). Higher values mean greener, "
+            "denser vegetation: below 0.2 bare ground, built-up or water; 0.2-0.5 grass, shrubs or crops; above 0.6 "
+            "dense green vegetation such as forest.",
+    "mndwi": "MNDWI (Modified Normalised Difference Water Index, Xu 2006) = (Green - SWIR1) / (Green + SWIR1). "
+             "Values above 0 are usually open water; darker blue means wetter.",
+    "ndbi": "NDBI (Normalised Difference Built-up Index) = (SWIR1 - NIR) / (SWIR1 + NIR). Higher values (red) "
+            "point to built-up areas and bare surfaces; vegetation is low.",
+    "bsi": "BSI (Bare Soil Index) = ((SWIR1 + Red) - (NIR + Blue)) / ((SWIR1 + Red) + (NIR + Blue)). Higher values "
+           "(brown) mean more exposed soil.",
+    "lulc": "Land use / land cover from a Random Forest classification of the Sentinel-2 image, trained on ESA "
+            "WorldCover 2021 classes. Each colour is one class (see the legend).",
+    "ndvi_change": "Change in NDVI between the first and last year (last minus first). Green: greener than before; "
+                   "red: less green (clearing, farming, fire or drought); pale yellow: little change.",
+    "lulc_change": "Places whose land cover class changed between the first and last year, coloured by the new "
+                   "class. A change counts only where the class differs and NDVI changed by at least 0.15 beyond the "
+                   "site-wide shift between the two years.",
+    "mca_score": "Multi-criteria score from 0 (least suitable, red) to 1 (most suitable, green): the weighted "
+                 "average of the chosen criteria, each scaled from 0 to 1 within the area. Grey/empty: left out "
+                 "(constraint land covers).",
+    "criterion": "One input criterion of the multi-criteria analysis, in its own units (before scaling).",
+}
+
+
+def layer_kind(name: str) -> str:
+    for k in ("ndvi_change", "lulc_change", "mca_score", "criterion", "ndvi", "mndwi", "ndbi", "bsi", "lulc"):
+        if name.startswith(k):
+            return k
+    return name
+
+
+def methods_text(summary: dict, layer: str | None = None) -> str:
+    """Plain-text methods for a download: data, dates, settings, processing and (for one layer) what it shows."""
+    st_ = summary.get("settings", {})
+    n = summary.get("numbers", {})
+    yrs = summary.get("years", [])
+    cen = st_.get("center", "12-15")
+    season = "dry season (mid-December)" if cen.startswith("12") else "rainy season (mid-July)" if cen.startswith(
+        "07") else f"centred on {cen}"
+    L = [f"GeoForest image analysis: {summary.get('title') or summary.get('id')}", "",
+         f"Processed: {summary.get('created', '')}"]
+    if layer:
+        o = summary.get("outputs", {}).get(layer, {})
+        L += ["", f"THIS FILE: {o.get('label', layer)}", LAYER_INFO.get(layer_kind(layer), "")]
+    L += ["", "STUDY AREA",
+          f"Boundary: {st_.get('boundary', '')}; area {summary.get('area_ha', 0):,} ha.",
+          f"Grid: {summary.get('res_m', 10):g} m pixels, {summary.get('crs', '')} (UTM).", "",
+          "DATA",
+          f"Sentinel-2 Level-2A surface reflectance (ESA Copernicus; Microsoft Planetary Computer). One cloud-free "
+          f"composite for each of the years {', '.join(map(str, yrs))} (two separate snapshots, not a yearly series): "
+          f"the per-pixel median of cloud- and shadow-free looks (scene classification layer) within "
+          f"+/- {st_.get('days', 45)} days of the {season}, scenes with less than {st_.get('max_cloud_pct', 80)}% "
+          f"cloud, the clearest scenes of each Sentinel-2 tile."]
+    for y in yrs:
+        w = n.get(f"window_{y}") or ["", ""]
+        d = n.get(f"dates_{y}") or []
+        L.append(f"  {y}: {n.get(f'scenes_{y}', '?')} scenes between {w[0]} and {w[1]}"
+                 + (f" (dates: {', '.join(d)})" if d else "") + ".")
+    L += ["ESA WorldCover 2021 v200 (10 m): training labels for the land cover classification.",
+          "Copernicus DEM GLO-30: elevation and slope (multi-criteria analysis).", "", "PROCESSING"]
+    procs = summary.get("processes", [])
+    if "indices" in procs:
+        L.append("- Indices: NDVI, MNDWI, NDBI and BSI from the composite bands.")
+    if "lulc" in procs:
+        L.append("- Land cover: Random Forest (200 trees, scikit-learn) on bands B2, B3, B4, B8, B11, B12 and the "
+                 "four indices; trained on a stratified random sample of WorldCover pixels (up to 600 per class), "
+                 "30% held out to measure agreement.")
+        for y in yrs:
+            a = n.get(f"agreement_{y}")
+            if a:
+                L.append(f"  {y}: agreement with WorldCover {a['overall_pct']}% overall, kappa {a['kappa']} "
+                         f"({a['test_points']} held-out points). This is agreement with WorldCover, not accuracy "
+                         f"against field or image reference data.")
+    if "change" in procs and n.get("change_rule"):
+        r = n["change_rule"]
+        L.append(f"- Change ({yrs[0]} to {yrs[-1]}): post-classification comparison; a pixel changes class only "
+                 f"where the classes differ and NDVI changed by at least {r['ndvi_min']} beyond the site-wide "
+                 f"shift of {r['ndvi_shift']:+.3f}; elsewhere it keeps its {yrs[0]} class. "
+                 f"{n.get('changed_ha', 0):,} ha changed class.")
+    if "accuracy" in procs:
+        p = summary.get("outputs", {}).get("points_to_label", {}).get("plan") or {}
+        if p:
+            L.append(f"- Accuracy sample: {p.get('total')} stratified random points on the {yrs[-1]} map, sized for "
+                     f"+/- {p.get('margin_pct'):g}% overall accuracy at 95% confidence (Olofsson et al. 2014; "
+                     f"{p.get('formula_n')} from the formula), at least {p.get('min_per_class', 50)} per class, "
+                     f"the rest in proportion to class area. Accuracy is estimated from the labels with "
+                     f"area-weighted (stratified) estimators.")
+    if "mca" in procs and n.get("mca_weights"):
+        goal = st_.get("mca_goal")
+        L.append("- Multi-criteria analysis" + (f" ({goal})" if goal else "") + ": weighted linear combination; "
+                 "each criterion scaled 0-1 between its 2nd and 98th percentile in the area; weights: "
+                 + ", ".join(f"{CRITERIA.get(k, (k,))[0]} {w:.0%}" for k, w in n["mca_weights"].items())
+                 + "; left out: " + (", ".join(n.get("mca_excluded", [])) or "none")
+                 + ". Score classes: very low < 0.2, low 0.2-0.4, moderate 0.4-0.6, high 0.6-0.8, very high 0.8-1.")
+    L += ["", "REFERENCES",
+          "Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.",
+          "Olofsson, P., et al. (2014). Good practices for estimating area and assessing accuracy of land change. "
+          "Remote Sensing of Environment, 148, 42-57.",
+          "Xu, H. (2006). Modification of normalised difference water index (NDWI). International Journal of "
+          "Remote Sensing, 27(14), 3025-3033.",
+          "Zanaga, D., et al. (2022). ESA WorldCover 10 m 2021 v200. Zenodo.", ""]
+    return "\n".join(L)
+
+
 MCA_CLASSES = [("Very high", 0.8), ("High", 0.6), ("Moderate", 0.4), ("Low", 0.2), ("Very low", 0.0)]
 MCA_COLORS = ["#d7191c", "#fdae61", "#ffffbf", "#a6d96a", "#1a9641"]   # low (red) .. high (green)
 
@@ -447,7 +555,11 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
     summary = {"id": job.get("id"), "title": job.get("title"), "area_ha": round(ha, 1), "years": years,
                "overlay_bounds": [[gb[1], gb[0]], [gb[3], gb[2]]],
                "processes": procs, "crs": str(crs), "bounds": [[float(b4[1]), float(b4[0])], [float(b4[3]), float(b4[2])]],
-               "res_m": res, "outputs": {}, "numbers": {}}
+               "res_m": res, "outputs": {}, "numbers": {},
+               "settings": {"center": season, "days": days, "max_cloud_pct": 80,
+                            "boundary": f"WDPA site {job['wdpa_id']}" if job.get("wdpa_id") else "uploaded by the user",
+                            "mca_goal": (job.get("mca") or {}).get("goal", "")},
+               "created": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())}
     cat = catalog or _catalog()
     comps, ixs = {}, {}
     for y in years:
@@ -456,6 +568,8 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
         comps[y] = composite(boundary, f"{y}-{season}", transform, shape, crs, days=days, log=log, catalog=cat)
         ixs[y] = indices(comps[y])
         summary["numbers"][f"scenes_{y}"] = comps[y]["scenes"]
+        summary["numbers"][f"window_{y}"] = comps[y].get("window")
+        summary["numbers"][f"dates_{y}"] = comps[y].get("dates")
         summary["numbers"][f"coverage_pct_{y}"] = round(100 * float(np.isfinite(comps[y]["B04"])[inside].mean()), 1)
     last = years[-1]
 
@@ -575,6 +689,8 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
         save("mca_score", score, np.nan, ramp_rgba(score, inside & np.isfinite(score), 0, 1, MCA_COLORS),
              "Multi-criteria score (0 low to 1 high)", {"min": 0, "max": 1, "colors": MCA_COLORS})
         summary["numbers"]["mca_weights"] = weights
+        summary["numbers"]["mca_directions"] = {c: spec[c].get("direction", CRITERIA.get(c, ("", "higher"))[1])
+                                                for c in weights}
         summary["numbers"]["mca_excluded"] = sorted(excl_names)
         summary["numbers"]["mca_class_ha"] = {
             n: round(float((np.isfinite(score) & (score >= lo) & (score < (hi if hi else 1.01))).sum() * px), 1)
@@ -596,10 +712,18 @@ def run(job_path, out_dir, log=print, catalog=None) -> dict:
         log(f"report skipped: {type(e).__name__}: {e}")
     import zipfile
 
+    (out / "METHODS.txt").write_text(methods_text(summary))
     with zipfile.ZipFile(out / f"{out.name}_results.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(out.iterdir()):
-            if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson") or f.name == "summary.json":
+            if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson") or f.name in ("summary.json", "METHODS.txt"):
                 z.write(f, f.name)
+    lay = out / "layers"
+    lay.mkdir(exist_ok=True)
+    for name, o in summary["outputs"].items():       # one GIS package per map: GeoTIFF + its methods
+        if o.get("tif") and (out / o["tif"]).exists():
+            with zipfile.ZipFile(lay / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+                z.write(out / o["tif"], o["tif"])
+                z.writestr("METHODS.txt", methods_text(summary, name))
     _status(out, "done", len(steps), len(steps), state="done")
     return summary
 
@@ -644,6 +768,17 @@ def report_pdf(out: Path, summary: dict):
         fig.text(0.08, 0.95, "\n".join(lines), va="top", fontsize=10, family="DejaVu Sans")
         pdf.savefig(fig)
         plt.close(fig)
+        import textwrap
+
+        wrapped = []
+        for ln in methods_text(summary).split("\n"):
+            wrapped += textwrap.wrap(ln, 100, subsequent_indent="  ") or [""]
+        for i in range(0, len(wrapped), 62):
+            fig = plt.figure(figsize=(8.27, 11.69))
+            fig.text(0.07, 0.96, ("METHODS\n\n" if i == 0 else "") + "\n".join(wrapped[i:i + 62]), va="top",
+                     fontsize=8.5, family="DejaVu Sans")
+            pdf.savefig(fig)
+            plt.close(fig)
         for name, o in summary["outputs"].items():
             if not o.get("png"):
                 continue

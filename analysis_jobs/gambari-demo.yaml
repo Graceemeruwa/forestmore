@@ -14,3 +14,4 @@ mca:
     dist_water: {weight: 1, direction: lower}
     dist_built: {weight: 1, direction: higher}
   exclude: [Water, Built-up]
+  goal: Conservation priority (green vegetation, gentle slopes, near water, away from settlements)

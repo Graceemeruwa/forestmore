@@ -197,3 +197,6 @@ button[data-baseweb="tab"] p { font-size: 1rem; font-weight: 700; }
 div[data-testid="stExpander"] summary p { font-size: 1rem; font-weight: 700; }
 [data-testid="stMarkdownContainer"] li, [data-testid="stMarkdownContainer"] p { line-height: 1.55; }
 div[data-testid="stAlert"] p { font-size: 1rem; font-weight: 500; }
+
+.pm-mapnote { background: #eef6ec; border-left: 4px solid #2e7d4f; border-radius: 8px; padding: .55rem .8rem;
+  margin: .2rem 0 .5rem 0; font-size: .97rem; color: #1d2b20; line-height: 1.5; }

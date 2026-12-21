@@ -2474,6 +2474,8 @@ def new_analysis_form():
     crit, excl = {}, []
     if "mca" in procs:
         with st.expander("Multi-criteria analysis settings", expanded=True):
+            goal = st.text_input("What is the analysis for?", placeholder="e.g. Priority areas for conservation",
+                                 key="an-goal")
             st.caption("Each criterion is scaled from 0 to 1 within the area; the score is the weighted average. "
                        "Weight 0 leaves a criterion out.")
             for k, (lab, d, w) in AN.CRITERIA.items():
@@ -2507,7 +2509,7 @@ def new_analysis_form():
     job = {"id": jid, "title": title.strip(), "years": sorted(int(y) for y in years), "processes": procs,
            "center": "12-15" if season.startswith("Dry") else "07-15"}
     if "mca" in procs:
-        job["mca"] = {"criteria": crit, "exclude": excl}
+        job["mca"] = {"criteria": crit, "exclude": excl, "goal": st.session_state.get("an-goal", "").strip()}
     if "accuracy" in procs:
         job["accuracy"] = {"margin_pct": float(margin)}
     files = {f"analysis_jobs/{jid}.yaml": yaml.safe_dump(job, sort_keys=False).encode(),
@@ -2628,6 +2630,10 @@ def analysis_labelling(out: Path, s: dict):
                     how="right")
         t = t[["Class", "Points planned", "Points", "User's accuracy (%)"]].rename(columns={"Points": "Labelled"})
         t["Labelled"] = t["Labelled"].fillna(0).astype(int)
+        t = pd.concat([t, pd.DataFrame([{"Class": "Overall (area-weighted)", "Points planned": int(t["Points planned"].sum()),
+                                         "Labelled": int(t["Labelled"].sum()), "User's accuracy (%)": f"{oa} ± {ci}"}])],
+                      ignore_index=True)
+        t["User's accuracy (%)"] = t["User's accuracy (%)"].map(lambda v: "" if pd.isna(v) else str(v))
         k2.dataframe(t, hide_index=True, use_container_width=True)
     else:
         st.caption("A preliminary accuracy is shown once 10 points are labelled.")
@@ -2637,8 +2643,9 @@ def analysis_labelling(out: Path, s: dict):
                    f"area: {plan['total']} points in all.")
 
     a1, a2, a3 = st.columns(3)
-    a1.download_button(f"Download labels ({done} of {len(ids)})", lab.to_csv(index=False).encode(),
-                       f"{out.name}_labels.csv", "text/csv", key=f"an-dl-{out.name}")
+    a1.download_button(f"Download labels ({done} of {len(ids)})",
+                       _with_methods({f"{out.name}_labels.csv": lab.to_csv(index=False)}, AN.methods_text(s)),
+                       f"{out.name}_labels.zip", "application/zip", key=f"an-dl-{out.name}")
     if a2.button("Save labels to the project", key=f"an-save-{out.name}",
                  help="Keeps the labels with this analysis so anyone can continue or see the accuracy"):
         token, repo, problem = github_settings()
@@ -2656,14 +2663,79 @@ def analysis_labelling(out: Path, s: dict):
             except Exception as e:
                 st.error(f"Could not save: {github_error(e, repo)}")
     with a3.popover("Other ways"):
-        st.download_button("Points for Google Earth (KML)", (out / "points_to_label.kml").read_bytes(),
-                           f"{out.name}_points.kml", key=f"an-kml-{out.name}")
+        st.download_button("Points for Google Earth (KML + CSV + methods)",
+                           _with_methods({f"{out.name}_points.kml": (out / "points_to_label.kml").read_bytes(),
+                                          f"{out.name}_points.csv": (out / "points_to_label.csv").read_bytes()},
+                                         AN.methods_text(s)), f"{out.name}_points.zip", "application/zip",
+                           key=f"an-kml-{out.name}")
         up = st.file_uploader("Load labels from a CSV", type=["csv"], key=f"an-up-{out.name}")
         if up is not None and st.button("Load", key=f"an-load-{out.name}"):
             for rr in pd.read_csv(up, dtype=str).fillna("").itertuples(index=False):
                 if getattr(rr, "reference_class", ""):
                     store[rr.point_id] = rr.reference_class
             st.rerun()
+
+
+def _map_picture(out: Path, s: dict, k: str, o: dict) -> bytes:
+    """The map view as a picture with title, legend and source line (PNG)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
+    from matplotlib.patches import Patch
+    from PIL import Image
+
+    im = Image.open(out / o["png"])
+    w, h = im.size
+    fig, ax = plt.subplots(figsize=(9, 9 * h / w + 1.2), dpi=150)
+    ax.imshow(im)
+    ax.set_axis_off()
+    ax.set_title(f"{s.get('title') or s.get('id')}\n{o['label']}", loc="left", fontsize=12, fontweight="bold")
+    leg = o.get("legend")
+    if leg and "min" in leg:
+        cm = LinearSegmentedColormap.from_list("l", leg["colors"])
+        sm = plt.cm.ScalarMappable(cmap=cm, norm=plt.Normalize(leg["min"], leg["max"]))
+        cb = fig.colorbar(sm, ax=ax, orientation="horizontal", fraction=0.04, pad=0.03)
+        cb.ax.tick_params(labelsize=10)
+    elif leg:
+        ax.legend(handles=[Patch(color=c, label=l) for l, c in leg.items()], loc="upper left",
+                  bbox_to_anchor=(1.0, 1.0), frameon=False, fontsize=10)
+    fig.text(0.01, 0.005, f"GeoForest image analysis; Sentinel-2 L2A, {s.get('res_m', 10):g} m pixels; "
+             f"processed {s.get('created', '')}. See METHODS.txt.", fontsize=7.5, color="#444")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _kmz(out: Path, s: dict, o: dict) -> bytes:
+    import zipfile
+
+    (by0, bx0), (by1, bx1) = s.get("overlay_bounds") or s["bounds"]
+    kml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><GroundOverlay>'
+           f"<name>{o['label']}</name><Icon><href>map.png</href></Icon><LatLonBox><north>{by1}</north>"
+           f"<south>{by0}</south><east>{bx1}</east><west>{bx0}</west></LatLonBox></GroundOverlay></kml>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("doc.kml", kml)
+        z.write(out / o["png"], "map.png")
+    return buf.getvalue()
+
+
+def _with_methods(files: dict, methods: str) -> bytes:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+        z.writestr("METHODS.txt", methods)
+    return buf.getvalue()
+
+
+MCA_RANGES = {"Very high": "0.8 to 1.0", "High": "0.6 to 0.8", "Moderate": "0.4 to 0.6", "Low": "0.2 to 0.4",
+              "Very low": "0 to 0.2"}
 
 
 def analysis_results():
@@ -2678,18 +2750,20 @@ def analysis_results():
     if not done:
         st.info("No finished analyses yet.")
         return
-    names = {f"{s.get('title') or p.name}  ({p.name.rsplit('-', 1)[-1][:8]})": (p, s) for p, s in done}
+    names = {f"{s.get('title') or p.name}": (p, s) for p, s in done}
     pick = st.selectbox("Analysis", list(names), key="an-pick")
     out, s = names[pick]
     n = s["numbers"]
-    c = st.columns(4)
+    yrs = s["years"]
+    c = st.columns(3)
     c[0].metric("Area", f"{s['area_ha']:,.0f} ha", help=f"Processed at {s.get('res_m', 10):.0f} m pixels")
-    c[1].metric("Years", f"{s['years'][0]}–{str(s['years'][-1])[2:]}" if len(s["years"]) > 1 else str(s["years"][0]),
-                help=", ".join(map(str, s["years"])))
-    c[2].metric("Images used", " + ".join(str(n.get(f"scenes_{y}", "-")) for y in s["years"]),
-                help="Sentinel-2 scenes in each year's cloud-free composite")
-    if f"mean_ndvi_{s['years'][-1]}" in n:
-        c[3].metric(f"Mean NDVI {s['years'][-1]}", f"{n[f'mean_ndvi_{s['years'][-1]}']:.2f}")
+    c[1].metric("Years compared", " and ".join(map(str, yrs)) if len(yrs) <= 2 else ", ".join(map(str, yrs)),
+                help="One cloud-free image per year; the analysis compares these years, not every year between.")
+    if f"mean_ndvi_{yrs[-1]}" in n:
+        first = n.get(f"mean_ndvi_{yrs[0]}")
+        last = n[f"mean_ndvi_{yrs[-1]}"]
+        c[2].metric(f"Mean NDVI {yrs[-1]}", f"{last:.2f}",
+                    None if first is None or len(yrs) < 2 else f"{last - first:+.2f} since {yrs[0]}")
 
     layers = {o["label"]: (k, o) for k, o in s["outputs"].items() if o.get("png")}
     if layers:
@@ -2714,6 +2788,8 @@ def analysis_results():
             folium.GeoJson(str(out / "boundary.geojson"), name="Boundary",
                            style_function=lambda f: {"color": "#ffffff", "weight": 2, "fill": False}).add_to(m)
         m.fit_bounds([[y0, x0], [y1, x1]])
+        st.markdown(f"<div class='pm-mapnote'><b>Showing: {lay}.</b> {AN.LAYER_INFO.get(AN.layer_kind(k), '')}</div>",
+                    unsafe_allow_html=True)
         show_map(m, key=f"an-map-{out.name}-{k}", height=520)
         leg = o.get("legend")
         if leg and "min" in leg:
@@ -2725,8 +2801,30 @@ def analysis_results():
             st.markdown(" ".join(f"<span style='background:{c};color:{'#000' if c in ('#ffff4c', '#ffbb22', '#f0f0f0', '#fae6a0', '#b4b4b4') else '#fff'};"
                                  f"padding:3px 10px;border-radius:10px;margin-right:4px;font-size:0.9rem;font-weight:600'>{l}</span>"
                                  for l, c in leg.items()), unsafe_allow_html=True)
+        # download this map view
+        fmts = ["Picture (PNG)", "Google Earth (KMZ)", "GIS data (GeoTIFF)"]
+        f1, f2 = st.columns([3, 2])
+        fmt = f1.radio("Download this map as", fmts, horizontal=True, key=f"an-fmt-{out.name}")
+        meth = AN.methods_text(s, k)
+        stem = f"{out.name}_{k}"
+        if fmt.startswith("Picture"):
+            f2.download_button("Download map (zip with methods)",
+                               _with_methods({f"{stem}.png": _map_picture(out, s, k, o)}, meth), f"{stem}_png.zip",
+                               "application/zip", key=f"an-dlmap-{out.name}-{k}-png", use_container_width=True)
+        elif fmt.startswith("Google"):
+            f2.download_button("Download map (zip with methods)", _with_methods({f"{stem}.kmz": _kmz(out, s, o)}, meth),
+                               f"{stem}_kmz.zip", "application/zip", key=f"an-dlmap-{out.name}-{k}-kmz",
+                               use_container_width=True)
+        elif o.get("gis_zip"):
+            f2.link_button("Download map (zip with methods)", o["gis_zip"], use_container_width=True)
+        elif (out / o.get("tif", "")).is_file():
+            f2.download_button("Download map (zip with methods)",
+                               _with_methods({o["tif"]: (out / o["tif"]).read_bytes()}, meth), f"{stem}_geotiff.zip",
+                               "application/zip", key=f"an-dlmap-{out.name}-{k}-tif", use_container_width=True)
+        else:
+            f2.caption("The GeoTIFF is in 'Download all results' below.")
 
-    for y in s["years"]:
+    for y in yrs:
         if f"lulc_ha_{y}" in n:
             st.markdown(f"**Land cover {y}**")
             t = pd.DataFrame({"Class": list(n[f"lulc_ha_{y}"]), "Area (ha)": list(n[f"lulc_ha_{y}"].values())})
@@ -2735,36 +2833,54 @@ def analysis_results():
             if a:
                 t["User's accuracy (%)"] = t["Class"].map(a["users_pct"])
                 t["Producer's accuracy (%)"] = t["Class"].map(a["producers_pct"])
-                st.caption(f"Agreement with ESA WorldCover 2021: {a['overall_pct']}% overall, kappa {a['kappa']} "
-                           f"({a['test_points']} held-out points). For accuracy against reference data, label the "
-                           f"points under 'Accuracy assessment' below.")
+                tot = pd.DataFrame([{"Class": f"Overall (kappa {a['kappa']})", "Area (ha)": round(t["Area (ha)"].sum(), 1),
+                                     "Share (%)": 100.0, "User's accuracy (%)": a["overall_pct"],
+                                     "Producer's accuracy (%)": a["overall_pct"]}])
+                t = pd.concat([t, tot], ignore_index=True)
+                st.caption(f"Accuracy columns: agreement with ESA WorldCover 2021 on {a['test_points']} held-out "
+                           f"points ({a['overall_pct']}% overall, kappa {a['kappa']}). For accuracy against reference "
+                           f"data, label the points under 'Accuracy assessment' below.")
             st.dataframe(t, hide_index=True, use_container_width=True)
     if "transition_ha" in n:
         tr = n["transition_ha"]
-        st.markdown(f"**Land cover change {tr['from']} to {tr['to']}** (ha; rows {tr['from']}, columns {tr['to']}); "
-                    f"{n.get('changed_ha', 0):,} ha changed class")
-        if n.get("change_rule"):
-            st.caption(f"Counted as change only where the class differs and NDVI changed by at least "
-                       f"{n['change_rule']['ndvi_min']} beyond the site-wide shift of "
-                       f"{n['change_rule']['ndvi_shift']:+.3f}.")
+        st.markdown(f"**Land cover change {tr['from']} to {tr['to']}**: {n.get('changed_ha', 0):,} ha changed class")
+        st.caption(f"Read across a row: the {tr['from']} class (left) and where that land is in {tr['to']} (columns), "
+                   f"in hectares. The diagonal is land that kept its class."
+                   + (f" A change counts only where the class differs and NDVI changed by at least "
+                      f"{n['change_rule']['ndvi_min']} beyond the site-wide shift of "
+                      f"{n['change_rule']['ndvi_shift']:+.3f}." if n.get("change_rule") else ""))
         st.dataframe(pd.DataFrame(tr["matrix"]).T, use_container_width=True)
     if "mca_class_ha" in n:
-        st.markdown("**Multi-criteria analysis**")
-        mt = pd.DataFrame({"Score class": list(n["mca_class_ha"]) + ["Left out (constraints)"],
-                           "Area (ha)": list(n["mca_class_ha"].values()) + [n.get("mca_excluded_ha", 0)]})
-        mt["Share (%)"] = (100 * mt["Area (ha)"] / max(mt["Area (ha)"].sum(), 1e-9)).round(1)
-        st.dataframe(mt, hide_index=True, use_container_width=True)
-        st.caption("Weights: " + ", ".join(f"{AN.CRITERIA.get(k2, (k2,))[0]} {w}" for k2, w in n["mca_weights"].items())
-                   + (". Left out: " + ", ".join(n["mca_excluded"]) if n.get("mca_excluded") else "") +
-                   ". Classes: very low < 0.2, low 0.2-0.4, moderate 0.4-0.6, high 0.6-0.8, very high ≥ 0.8.")
+        goal = s.get("settings", {}).get("mca_goal")
+        st.markdown("**Multi-criteria analysis**" + (f": {goal}" if goal else ""))
+        st.caption("Every pixel gets a score from 0 to 1 by combining the criteria below with their weights; 1 means "
+                   "it meets the criteria best. Each criterion is first scaled from 0 to 1 within the area. The "
+                   "second table shows how much of the area falls in each score class (map: 'Multi-criteria score').")
+        m1, m2 = st.columns([2, 3])
+        cr = pd.DataFrame([{"Criterion": AN.CRITERIA.get(k2, (k2,))[0],
+                            "Scores higher when the value is": n.get("mca_directions", {}).get(
+                                k2, AN.CRITERIA.get(k2, ("", "higher"))[1]),
+                            "Weight (%)": round(100 * w)} for k2, w in n["mca_weights"].items()])
+        m1.dataframe(cr, hide_index=True, use_container_width=True)
+        tot_ha = sum(n["mca_class_ha"].values()) + n.get("mca_excluded_ha", 0)
+        mt = pd.DataFrame([{"Suitability": c_, "Score": MCA_RANGES.get(c_, ""), "Area (ha)": v,
+                            "Share of the area (%)": round(100 * v / max(tot_ha, 1e-9), 1)}
+                           for c_, v in n["mca_class_ha"].items()]
+                          + [{"Suitability": "Left out", "Score": "constraint: " + (", ".join(n.get("mca_excluded", []))
+                                                                                  or "none"),
+                              "Area (ha)": n.get("mca_excluded_ha", 0),
+                              "Share of the area (%)": round(100 * n.get("mca_excluded_ha", 0) / max(tot_ha, 1e-9), 1)}])
+        m2.dataframe(mt, hide_index=True, use_container_width=True)
 
     if "points_to_label" in s["outputs"]:
         with st.expander("Accuracy assessment: label the points", expanded=False):
             analysis_labelling(out, s)
 
+    st.markdown("**Downloads**")
     d1, d2 = st.columns(2)
     if s.get("results_zip"):
-        d1.link_button("Download all results (zip: GeoTIFFs, tables, report)", s["results_zip"], type="primary")
+        d1.link_button("Download all results (zip: GeoTIFFs, tables, report, methods)", s["results_zip"],
+                       type="primary", use_container_width=True)
     else:
         import zipfile
 
@@ -2773,11 +2889,12 @@ def analysis_results():
             for f in sorted(out.iterdir()):
                 if f.suffix in (".tif", ".pdf", ".csv", ".kml", ".geojson", ".json"):
                     z.write(f, f.name)
-        d1.download_button("Download all results (zip: GeoTIFFs, tables, report)", buf.getvalue(), f"{out.name}.zip",
-                           "application/zip", type="primary")
+            z.writestr("METHODS.txt", AN.methods_text(s))
+        d1.download_button("Download all results (zip: GeoTIFFs, tables, report, methods)", buf.getvalue(),
+                           f"{out.name}.zip", "application/zip", type="primary", use_container_width=True)
     if (out / "report.pdf").exists():
-        d2.download_button("Report (PDF)", (out / "report.pdf").read_bytes(), f"{out.name}_report.pdf",
-                           "application/pdf")
+        d2.download_button("Report with methods (PDF)", (out / "report.pdf").read_bytes(), f"{out.name}_report.pdf",
+                           "application/pdf", use_container_width=True)
 
 
 def page_analysis():

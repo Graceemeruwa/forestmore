@@ -51,18 +51,22 @@ jobs:
             kill $beat 2>/dev/null || true
             # full results (GeoTIFFs, tables, report) as one zip on the Releases page; light files in the repository
             if [ -f "$out/${id}_results.zip" ]; then
-              gh release create "analysis-$id" "$out/${id}_results.zip" --title "Image analysis: $id" \
-                --notes "Results of analysis_jobs/$id.yaml" 2>/dev/null \
-                || gh release upload "analysis-$id" "$out/${id}_results.zip" --clobber
+              gh release create "analysis-$id" --title "Image analysis: $id" --notes "Results of analysis_jobs/$id.yaml" \
+                >/dev/null 2>&1 || true
+              gh release upload "analysis-$id" "$out/${id}_results.zip" "$out"/layers/*.zip --clobber
               python - "$out" "$id" <<'PY'
           import json, os, sys
           out, jid = sys.argv[1], sys.argv[2]
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/analysis-{jid}"
           p = os.path.join(out, "summary.json")
           s = json.load(open(p))
-          s["results_zip"] = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/analysis-{jid}/{jid}_results.zip"
+          s["results_zip"] = f"{base}/{jid}_results.zip"
+          for name, o in s["outputs"].items():
+              if os.path.exists(os.path.join(out, "layers", f"{name}.zip")):
+                  o["gis_zip"] = f"{base}/{name}.zip"
           json.dump(s, open(p, "w"), indent=1)
           PY
-              rm -f "$out"/*.tif "$out/${id}_results.zip"
+              rm -rf "$out"/*.tif "$out/${id}_results.zip" "$out/layers"
               find "$out" -name report.pdf -size +2M -delete    # large reports stay in the zip only
             fi
             push "$out" "Analysis $id: results"
