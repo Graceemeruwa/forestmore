@@ -1,7 +1,7 @@
 {
- "state": "running",
- "step": "report",
- "done": 8,
+ "state": "done",
+ "step": "done",
+ "done": 9,
  "total": 9,
- "time": "2026-12-21T01:53:12Z"
+ "time": "2026-12-21T01:53:18Z"
 }
