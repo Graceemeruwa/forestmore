@@ -1,6 +1,6 @@
-1 scenes with cloud cover < 70% between 2026-12-16 and 2026-12-21
-1 clear scenes kept, 0 errors
-1 new dates, 159 total -> results/awba/s2_ndvi.csv
+0 scenes with cloud cover < 70% between 2026-12-21 and 2026-12-21
+0 clear scenes kept, 0 errors
+0 new dates, 159 total -> results/awba/s2_ndvi.csv
 {"dates": 159, "out": "results/awba/s2_ndvi.csv"}
 2026-12-15: 14 scenes in 2026-10-31..2027-01-29, 11 with clear pixels
 {"maps": ["2026-12"]}
