@@ -200,3 +200,11 @@ div[data-testid="stAlert"] p { font-size: 1rem; font-weight: 500; }
 
 .pm-mapnote { background: #eef6ec; border-left: 4px solid #2e7d4f; border-radius: 8px; padding: .55rem .8rem;
   margin: .2rem 0 .5rem 0; font-size: .97rem; color: #1d2b20; line-height: 1.5; }
+
+/* forms shown but locked until the team password is entered */
+div[class*="st-key-pmlocked-"] { pointer-events: none; user-select: none; opacity: .5; filter: grayscale(35%); }
+.pm-lock { background: #fff6e0; border: 1px solid #f0c860; border-radius: 10px; padding: .65rem .9rem;
+  margin: .3rem 0 .8rem 0; font-size: 1rem; color: #3d2f00; }
+.pm-lock a { color: #1b5e20; font-weight: 700; }
+.pm-help { margin-top: 1.2rem; font-size: .9rem; color: rgba(230,242,234,.85) !important; }
+.pm-help a { color: #c9f29b !important; font-weight: 600; }

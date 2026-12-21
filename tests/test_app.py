@@ -373,17 +373,19 @@ def test_github_settings_formats_and_errors():
 
 
 def test_add_site_needs_password():
+    """The form is shown but locked (greyed, submit disabled) until the team password is entered."""
     a = AppTest.from_file(APP, default_timeout=180)
     a.run()
     a.sidebar.radio[0].set_value("Add a site").run()
-    assert "switched off" in " ".join(i.value for i in a.info)          # no password set: no uploads
+    assert any("Password required" in m.value for m in a.markdown)
+    sub = lambda: [b for b in a.button if b.label == "Check and add site"][0]  # noqa: E731
+    assert [w for w in a.radio if w.key == "add-source"] and sub().disabled
     a.secrets["upload_password"] = "s3cret"
     a.run()
-    pw = [t for t in a.text_input if t.key == "add-site-pw"][0]
-    pw.set_value("wrong").run()
-    assert a.error and not [w for w in a.radio if w.key == "add-source"]
+    [t for t in a.text_input if t.key == "add-site-pw"][0].set_value("wrong").run()
+    assert a.error and sub().disabled
     [t for t in a.text_input if t.key == "add-site-pw"][0].set_value("s3cret").run()
-    assert [w for w in a.radio if w.key == "add-source"]
+    assert not sub().disabled
 
 
 def test_image_analysis_page(tmp_path, monkeypatch):

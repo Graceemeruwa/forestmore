@@ -114,7 +114,10 @@ PAGES = ["Overview", "Map", "Vegetation indices", "Change analysis", "Trees and 
          "Planting planner", "Downloads", "Image analysis", "Add a site", "About and methods"]
 
 st.set_page_config(page_title="GeoForest - restoration monitoring", page_icon="🌱", layout="wide",
-                   initial_sidebar_state="auto")
+                   initial_sidebar_state="auto",
+                   menu_items={"Get help": "mailto:patriciashomide6@gmail.com",
+                               "Report a bug": "mailto:patriciashomide6@gmail.com",
+                               "About": "GeoForest: Geospatial Forest Monitoring. Contact: patriciashomide6@gmail.com"})
 st.markdown(f"<style>{(Path(__file__).parent / 'style.css').read_text()}</style>", unsafe_allow_html=True)
 
 MIN_SCORE = 0.3          # tree detector confidence used everywhere (0-1)
@@ -1709,24 +1712,33 @@ def _upload_password():
     return None
 
 
+CONTACT_EMAIL = "patriciashomide6@gmail.com"
+
+
 def add_site_unlocked(what: str = "Adding a site") -> bool:
-    """Adding a site needs the password set in the app's secrets (upload_password). Viewing needs none."""
+    """Starting processing needs the password set in the app's secrets (upload_password). Viewing needs none.
+    When locked, a notice is shown and the form below is shown greyed out (see locked())."""
     import hmac
 
     if st.session_state.get("can_add"):
         return True
     pw = _upload_password()
-    if not pw:
-        st.info(f"{what} is switched off for this app. Contact the GeoForest team.")
-        return False
-    st.markdown(f"{what} starts processing on the project's servers, so it needs the team's password.")
-    typed = st.text_input("Password", type="password", key="add-site-pw" if what == "Adding a site" else "an-pw")
-    if typed:
-        if hmac.compare_digest(typed.encode(), pw.encode()):
-            st.session_state["can_add"] = True
-            st.rerun()
-        st.error("Wrong password.")
+    st.markdown(f"<div class='pm-lock'>🔒 <b>Password required.</b> Contact GeoForest: "
+                f"<a href='mailto:{CONTACT_EMAIL}'>{CONTACT_EMAIL}</a></div>", unsafe_allow_html=True)
+    if pw:
+        typed = st.text_input("Password", type="password",
+                              key="add-site-pw" if what == "Adding a site" else "an-pw")
+        if typed:
+            if hmac.compare_digest(typed.encode(), pw.encode()):
+                st.session_state["can_add"] = True
+                st.rerun()
+            st.error("Wrong password.")
     return False
+
+
+def locked(key: str, is_locked: bool):
+    """A container whose contents are visible but cannot be clicked while locked."""
+    return st.container(key=f"pmlocked-{key}" if is_locked else f"pmopen-{key}")
 
 
 def remove_site_form():
@@ -1792,12 +1804,21 @@ def page_add_site():
     from plantmore.sites import commit_files, package_zip, parse_drive_link, site_files
 
     st.subheader("Add a site")
-    if not add_site_unlocked():
-        return
-    if st.session_state.get("pending_site"):
+    unlocked = add_site_unlocked()
+    with locked("add", not unlocked):
+        _add_site_body(unlocked)
+
+
+def _add_site_body(unlocked: bool):
+    from plantmore.sites import commit_files, package_zip, parse_drive_link, site_files
+
+    if unlocked and st.session_state.get("pending_site"):
         track_new_site()
     with st.expander("Remove a site"):
-        remove_site_form()
+        if unlocked:
+            remove_site_form()
+        else:
+            st.caption("Password required.")
     st.markdown("Add another forest site. Choose what you have: drone images, a boundary for satellite monitoring, "
                 "or both. Processing runs automatically on GitHub, then the site appears in the Forest Name list.")
     SOURCES = {"Drone images only": "drone", "Satellite only (boundary, no drone images)": "satellite",
@@ -1828,8 +1849,8 @@ def page_add_site():
         need = "required" if source == "satellite" else "optional: else the area the flights cover"
         bfile = st.file_uploader(f"Site boundary ({need}): zipped shapefile, KML/KMZ, GeoJSON or GeoPackage",
                                  type=["zip", "kml", "kmz", "geojson", "json", "gpkg"])
-        go_ = st.form_submit_button("Check and add site", type="primary")
-    if not go_:
+        go_ = st.form_submit_button("Check and add site", type="primary", disabled=not unlocked)
+    if not go_ or not unlocked:
         return
     try:
         kind = parse_drive_link(link)[0] if source != "satellite" else None
@@ -2397,8 +2418,16 @@ def new_analysis_form():
     if st.session_state.get("pending_analysis"):
         track_analysis()
         return
-    if not add_site_unlocked("Starting an analysis"):
-        return
+    unlocked = add_site_unlocked("Starting an analysis")
+    with locked("analysis", not unlocked):
+        _analysis_form_body(unlocked)
+
+
+def _analysis_form_body(unlocked: bool):
+    from plantmore import analysis as AN
+    from plantmore.aoi import load_boundary
+    from plantmore.sites import commit_files, slugify
+
     title = st.text_input("Name of the analysis", placeholder="e.g. Omo Forest Reserve land cover")
     src = st.radio("Boundary", ["Upload a file", "Search the World Database on Protected Areas (WDPA)"],
                    horizontal=True, key="an-src")
@@ -2487,7 +2516,7 @@ def new_analysis_form():
                 crit[k] = {"weight": wt, "direction": dr}
             excl = st.multiselect("Leave out these land covers (constraints)", [v[0] for v in AN.LULC.values()],
                                   default=["Water", "Built-up"], key="an-excl")
-    if not st.button("Run the analysis", type="primary", key="an-go"):
+    if not st.button("Run the analysis", type="primary", key="an-go", disabled=not unlocked) or not unlocked:
         return
     problems = []
     if not title.strip():
@@ -2755,9 +2784,9 @@ def analysis_results():
     out, s = names[pick]
     n = s["numbers"]
     yrs = s["years"]
-    c = st.columns(3)
+    c = st.columns([1, 1.45, 1])
     c[0].metric("Area", f"{s['area_ha']:,.0f} ha", help=f"Processed at {s.get('res_m', 10):.0f} m pixels")
-    c[1].metric("Years compared", " and ".join(map(str, yrs)) if len(yrs) <= 2 else ", ".join(map(str, yrs)),
+    c[1].metric("Years compared", " & ".join(map(str, yrs)) if len(yrs) <= 2 else ", ".join(map(str, yrs)),
                 help="One cloud-free image per year; the analysis compares these years, not every year between.")
     if f"mean_ndvi_{yrs[-1]}" in n:
         first = n.get(f"mean_ndvi_{yrs[0]}")
@@ -2826,7 +2855,7 @@ def analysis_results():
 
     for y in yrs:
         if f"lulc_ha_{y}" in n:
-            st.markdown(f"**Land cover {y}**")
+            exp_ = st.expander(f"Land cover {y}: areas and accuracy (table)")
             t = pd.DataFrame({"Class": list(n[f"lulc_ha_{y}"]), "Area (ha)": list(n[f"lulc_ha_{y}"].values())})
             t["Share (%)"] = (100 * t["Area (ha)"] / max(t["Area (ha)"].sum(), 1e-9)).round(1)
             a = n.get(f"agreement_{y}")
@@ -2837,26 +2866,27 @@ def analysis_results():
                                      "Share (%)": 100.0, "User's accuracy (%)": a["overall_pct"],
                                      "Producer's accuracy (%)": a["overall_pct"]}])
                 t = pd.concat([t, tot], ignore_index=True)
-                st.caption(f"Accuracy columns: agreement with ESA WorldCover 2021 on {a['test_points']} held-out "
-                           f"points ({a['overall_pct']}% overall, kappa {a['kappa']}). For accuracy against reference "
-                           f"data, label the points under 'Accuracy assessment' below.")
-            st.dataframe(t, hide_index=True, use_container_width=True)
+                exp_.caption(f"Accuracy columns: agreement with ESA WorldCover 2021 on {a['test_points']} held-out "
+                             f"points ({a['overall_pct']}% overall, kappa {a['kappa']}). For accuracy against "
+                             f"reference data, label the points under 'Accuracy assessment' below.")
+            exp_.dataframe(t, hide_index=True, use_container_width=True)
     if "transition_ha" in n:
         tr = n["transition_ha"]
-        st.markdown(f"**Land cover change {tr['from']} to {tr['to']}**: {n.get('changed_ha', 0):,} ha changed class")
-        st.caption(f"Read across a row: the {tr['from']} class (left) and where that land is in {tr['to']} (columns), "
+        exp_ = st.expander(f"Land cover change {tr['from']} to {tr['to']}: {n.get('changed_ha', 0):,} ha changed class "
+                           f"(table)")
+        exp_.caption(f"Read across a row: the {tr['from']} class (left) and where that land is in {tr['to']} (columns), "
                    f"in hectares. The diagonal is land that kept its class."
                    + (f" A change counts only where the class differs and NDVI changed by at least "
                       f"{n['change_rule']['ndvi_min']} beyond the site-wide shift of "
                       f"{n['change_rule']['ndvi_shift']:+.3f}." if n.get("change_rule") else ""))
-        st.dataframe(pd.DataFrame(tr["matrix"]).T, use_container_width=True)
+        exp_.dataframe(pd.DataFrame(tr["matrix"]).T, use_container_width=True)
     if "mca_class_ha" in n:
         goal = s.get("settings", {}).get("mca_goal")
-        st.markdown("**Multi-criteria analysis**" + (f": {goal}" if goal else ""))
-        st.caption("Every pixel gets a score from 0 to 1 by combining the criteria below with their weights; 1 means "
+        exp_ = st.expander("Multi-criteria analysis" + (f": {goal}" if goal else "") + " (tables)")
+        exp_.caption("Every pixel gets a score from 0 to 1 by combining the criteria below with their weights; 1 means "
                    "it meets the criteria best. Each criterion is first scaled from 0 to 1 within the area. The "
                    "second table shows how much of the area falls in each score class (map: 'Multi-criteria score').")
-        m1, m2 = st.columns([2, 3])
+        m1, m2 = exp_.columns([2, 3])
         cr = pd.DataFrame([{"Criterion": AN.CRITERIA.get(k2, (k2,))[0],
                             "Scores higher when the value is": n.get("mca_directions", {}).get(
                                 k2, AN.CRITERIA.get(k2, ("", "higher"))[1]),
@@ -2929,6 +2959,8 @@ def page_analysis():
         analysis_results()
 
 
+st.sidebar.markdown(f"<div class='pm-help'>Help: <a href='mailto:{CONTACT_EMAIL}'>{CONTACT_EMAIL}</a></div>",
+                    unsafe_allow_html=True)
 if SAT_ONLY:
     {"Overview": page_sat_overview, "Change analysis": page_sat_change, "Vegetation indices": page_indices,
      "Downloads": page_sat_downloads, "Image analysis": page_analysis, "Add a site": page_add_site, "About and methods": page_sat_about}[page]()

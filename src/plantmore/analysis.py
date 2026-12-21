@@ -438,8 +438,8 @@ def methods_text(summary: dict, layer: str | None = None) -> str:
     for y in yrs:
         w = n.get(f"window_{y}") or ["", ""]
         d = n.get(f"dates_{y}") or []
-        L.append(f"  {y}: {n.get(f'scenes_{y}', '?')} scenes between {w[0]} and {w[1]}"
-                 + (f" (dates: {', '.join(d)})" if d else "") + ".")
+        L.append(f"  {y}: {n.get(f'scenes_{y}', '?')} scene tiles" + (f" from {len(d)} dates" if d else "")
+                 + f" between {w[0]} and {w[1]}" + (f" ({', '.join(d)})" if d else "") + ".")
     L += ["ESA WorldCover 2021 v200 (10 m): training labels for the land cover classification.",
           "Copernicus DEM GLO-30: elevation and slope (multi-criteria analysis).", "", "PROCESSING"]
     procs = summary.get("processes", [])
