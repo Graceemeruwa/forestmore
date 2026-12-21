@@ -1,7 +1,7 @@
 {
  "state": "running",
- "step": "Sentinel-2 imagery 2025",
- "done": 2,
+ "step": "report",
+ "done": 8,
  "total": 9,
- "time": "2026-12-21T01:51:58Z"
+ "time": "2026-12-21T01:53:12Z"
 }
