@@ -208,3 +208,22 @@ div[class*="st-key-pmlocked-"] { pointer-events: none; user-select: none; opacit
 .pm-lock a { color: #1b5e20; font-weight: 700; }
 .pm-help { margin-top: 1.2rem; font-size: .9rem; color: rgba(230,242,234,.85) !important; }
 .pm-help a { color: #c9f29b !important; font-weight: 600; }
+
+/* the map picker stands out so users see it is a drop-down */
+.st-key-an-layer div[data-baseweb="select"] > div { border: 2px solid #2e7d4f !important; background: #eef6ec !important;
+  border-radius: 10px !important; min-height: 46px; box-shadow: 0 2px 6px rgba(46,125,79,.15); }
+.st-key-an-layer div[data-baseweb="select"] div[value], .st-key-an-layer div[data-baseweb="select"] span,
+.st-key-an-layer div[data-baseweb="select"] div { font-weight: 700 !important; font-size: 1.05rem; color: #14261a; }
+.st-key-an-layer svg { color: #2e7d4f !important; fill: #2e7d4f !important; width: 26px; height: 26px; }
+.st-key-an-layer [data-testid="stWidgetLabel"] p { color: #1b5e20; font-weight: 700; }
+
+/* tabs as clear pill buttons */
+div[data-baseweb="tab-list"] { gap: .5rem; border-bottom: none !important; padding: .2rem 0 .6rem 0; }
+div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] { display: none !important; }
+button[data-baseweb="tab"] { background: #ffffff; border: 1.5px solid #cfe3cb !important; border-radius: 999px !important;
+  padding: .45rem 1.15rem !important; height: auto; transition: all .15s ease; }
+button[data-baseweb="tab"]:hover { background: #eef6ec; border-color: #2e7d4f !important; }
+button[data-baseweb="tab"][aria-selected="true"] { background: #2e7d4f !important; border-color: #2e7d4f !important;
+  box-shadow: 0 2px 8px rgba(46,125,79,.3); }
+button[data-baseweb="tab"][aria-selected="true"] p { color: #ffffff !important; }
+button[data-baseweb="tab"] p { color: #1d2b20; }

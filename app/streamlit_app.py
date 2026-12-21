@@ -2797,7 +2797,8 @@ def analysis_results():
     layers = {o["label"]: (k, o) for k, o in s["outputs"].items() if o.get("png")}
     if layers:
         default = next((i for i, l in enumerate(layers) if l.startswith("Land cover")), 0)
-        lay = st.selectbox("Map", list(layers), index=default, key="an-layer")
+        lay = st.selectbox("Choose a map to display", list(layers), index=default, key="an-layer",
+                           help="Pick another map from the list: indices, land cover, change, multi-criteria score")
         k, o = layers[lay]
         (y0, x0), (y1, x1) = s["bounds"]
         m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], tiles=None, control_scale=True, max_zoom=19)
@@ -2827,7 +2828,7 @@ def analysis_results():
                         f"<div style='display:flex;justify-content:space-between;font-size:0.9rem;font-weight:600'>"
                         f"<span>{leg['min']}</span><span>{leg['max']}</span></div>", unsafe_allow_html=True)
         elif leg:
-            st.markdown(" ".join(f"<span style='background:{c};color:{'#000' if c in ('#ffff4c', '#ffbb22', '#f0f0f0', '#fae6a0', '#b4b4b4') else '#fff'};"
+            st.markdown(" ".join(f"<span style='background:{c};color:{'#000' if c in ('#74c476', '#c7e9a0', '#bdb5a6', '#f0f0f0', '#d9d9c3') else '#fff'};"
                                  f"padding:3px 10px;border-radius:10px;margin-right:4px;font-size:0.9rem;font-weight:600'>{l}</span>"
                                  for l, c in leg.items()), unsafe_allow_html=True)
         # download this map view
@@ -2862,7 +2863,7 @@ def analysis_results():
             if a:
                 t["User's accuracy (%)"] = t["Class"].map(a["users_pct"])
                 t["Producer's accuracy (%)"] = t["Class"].map(a["producers_pct"])
-                tot = pd.DataFrame([{"Class": f"Overall (kappa {a['kappa']})", "Area (ha)": round(t["Area (ha)"].sum(), 1),
+                tot = pd.DataFrame([{"Class": "Overall", "Area (ha)": round(t["Area (ha)"].sum(), 1),
                                      "Share (%)": 100.0, "User's accuracy (%)": a["overall_pct"],
                                      "Producer's accuracy (%)": a["overall_pct"]}])
                 t = pd.concat([t, tot], ignore_index=True)

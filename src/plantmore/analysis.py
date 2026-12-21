@@ -35,10 +35,11 @@ RES_STEPS = [(20000, 10.0), (80000, 20.0), (MAX_HA, 30.0)]
 MAX_SCENES = 15
 
 # ESA WorldCover classes -> name, colour
-LULC = {10: ("Tree cover", "#006400"), 20: ("Shrubland", "#ffbb22"), 30: ("Grassland", "#ffff4c"),
-        40: ("Cropland", "#f096ff"), 50: ("Built-up", "#fa0000"), 60: ("Bare / sparse vegetation", "#b4b4b4"),
-        70: ("Snow and ice", "#f0f0f0"), 80: ("Water", "#0064c8"), 90: ("Herbaceous wetland", "#0096a0"),
-        95: ("Mangroves", "#00cf75"), 100: ("Moss and lichen", "#fae6a0")}
+LULC = {10: ("Tree cover", "#00441b"), 20: ("Shrubland", "#238b45"), 30: ("Grassland", "#74c476"),
+        40: ("Cropland", "#c7e9a0"), 50: ("Built-up", "#d7191c"), 60: ("Bare / sparse vegetation", "#bdb5a6"),
+        70: ("Snow and ice", "#f0f0f0"), 80: ("Water", "#2171b5"), 90: ("Herbaceous wetland", "#41ab5d"),
+        95: ("Mangroves", "#006d2c"), 100: ("Moss and lichen", "#d9d9c3")}
+# vegetation classes in shades of green (dark = woody, light = herbaceous/crops), built-up red, bare grey, water blue
 PROCESSES = {"indices": "Vegetation and water indices (NDVI, MNDWI, NDBI, BSI)",
              "lulc": "Land use / land cover classification (Random Forest)",
              "change": "Change analysis (first to last year)",
